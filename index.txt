@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>名刺帳</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="名刺帳">
+<meta name="theme-color" content="#ffd84a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js" defer></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--sub:light-dark(#4a5560,#a8b3bd);--line:light-dark(#e3e7eb,#26303a);--panel:light-dark(#f4f6f8,#18202a);--yel:#ffd84a;--yelink:#101418;--slate:light-dark(#3b4a58,#9fb2c4);--red:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP","Manrope",system-ui,sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--slate);outline-offset:2px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 16px}
+header{padding:22px 0 10px}
+h1{font:800 34px/1.05 "Manrope","Noto Sans JP",sans-serif;margin:0;letter-spacing:-.01em}
+.meta{color:var(--sub);font-size:14px;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--sub);display:inline-block;margin-right:6px}
+.dot.ok{background:#2e9d5b}.dot.warn{background:#d98b00}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 12px;border-bottom:1px solid var(--line)}
+.search{display:flex;gap:8px;align-items:center;background:var(--panel);border-radius:14px;padding:0 14px;border:2px solid transparent}
+.search:focus-within{border-color:var(--ink)}
+.search input{flex:1;border:0;background:none;font-size:17px;padding:13px 0;outline:none}
+.search svg{flex:none;opacity:.6}
+.chips{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid var(--line);background:none;border-radius:999px;padding:8px 14px;font-size:14px;min-height:40px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.count{margin-left:auto;color:var(--sub);font-size:14px}
+main{padding:8px 0 140px}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 24px}
+.grp{grid-column:1/-1;font:700 13px/1 "Manrope","Noto Sans JP";color:var(--sub);padding:18px 0 6px;border-bottom:1px solid var(--line)}
+.row{display:flex;gap:14px;align-items:center;padding:14px 4px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;width:100%}
+.row:hover{background:var(--panel)}
+.thumb{width:84px;aspect-ratio:91/55;border-radius:6px;background:var(--panel);flex:none;object-fit:cover;border:1px solid var(--line)}
+.ph{display:grid;place-items:center;color:var(--sub);font-size:12px}
+.rt{flex:1}
+.co{font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm{font-size:18px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm small{font-size:13px;font-weight:400;color:var(--sub);margin-left:8px}
+.tel{font:600 14px/1.4 "Manrope",sans-serif;color:var(--slate)}
+mark{background:var(--yel);color:var(--yelink);border-radius:3px;padding:0 1px}
+.empty{padding:48px 0;text-align:center;color:var(--sub)}
+.empty .card{width:min(320px,80%);aspect-ratio:91/55;margin:0 auto 18px;border:2px dashed var(--line);border-radius:12px;display:grid;place-items:center;font:800 22px "Manrope","Noto Sans JP";color:var(--sub)}
+.fab{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:10px;justify-content:center}
+.btn{border:0;border-radius:14px;min-height:48px;padding:0 20px;font-weight:700;display:inline-flex;align-items:center;gap:8px;justify-content:center}
+.yel{background:var(--yel);color:var(--yelink);font-size:18px;min-height:58px;padding:0 28px;box-shadow:0 6px 20px rgb(0 0 0/.15)}
+.ghost{background:var(--panel);color:var(--ink)}
+.dark{background:var(--ink);color:var(--bg)}
+.danger{background:none;color:var(--red);border:1px solid currentColor}
+.ov{position:fixed;inset:0;z-index:20;background:rgb(10 14 18/.55);display:flex;align-items:flex-end;justify-content:center}
+.ov[hidden]{display:none}
+.sheet{background:var(--bg);width:min(720px,100%);max-height:94vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 18px calc(24px + env(safe-area-inset-bottom))}
+@media(min-width:760px){.ov{align-items:center}.sheet{border-radius:20px;max-height:90vh}}
+.sh{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.sh h2{font:800 22px/1.2 "Manrope","Noto Sans JP";margin:0;flex:1}
+.x{width:44px;height:44px;border-radius:50%;border:0;background:var(--panel);font-size:20px}
+.big{width:100%;border-radius:10px;border:1px solid var(--line);display:block;background:var(--panel)}
+.prog{margin:14px 0;padding:14px;border-radius:12px;background:var(--panel);display:flex;gap:12px;align-items:center}
+.spin{width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:s 1s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+form .g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin-top:12px}
+@media(max-width:520px){form .g{grid-template-columns:minmax(0,1fr)}}
+label{display:block;font-size:13px;color:var(--sub)}
+label.w{grid-column:1/-1}
+label input,label textarea{display:block;width:100%;margin-top:4px;padding:11px 12px;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+label textarea{min-height:70px;resize:vertical}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+.acts .btn{flex:1 1 140px}
+.note{font-size:13px;color:var(--sub);margin:8px 0 0}
+.err{color:var(--red)}
+.dl{display:grid;grid-template-columns:7em minmax(0,1fr);gap:10px 12px;margin:16px 0 0}
+.dl dt{color:var(--sub);font-size:13px;padding-top:3px}
+.dl dd{margin:0;overflow-wrap:anywhere}
+.dl dd.n{font:700 24px/1.25 "Noto Sans JP"}
+.telrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.telrow a{font:700 20px/1.3 "Manrope",sans-serif;color:var(--ink);text-decoration:none;border-bottom:2px solid var(--yel)}
+.mini{border:1px solid var(--line);background:none;border-radius:8px;padding:6px 10px;font-size:13px;min-height:36px}
+.tools{border-top:1px solid var(--line);margin-top:28px;padding-top:18px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.tools h3{margin:0 0 6px;font-size:16px}
+.tools p{margin:0 0 10px;color:var(--sub);font-size:14px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:30;font-size:14px;max-width:90vw}
+.toast[hidden]{display:none}
+.raw{margin-top:10px}.raw summary{cursor:pointer;color:var(--sub);font-size:14px;min-height:36px}.raw textarea{width:100%;min-height:140px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>名刺帳</h1>
+  <div class="meta"><span id="sync"><span class="dot"></span>保存先を確認しています</span></div>
+</header>
+<div class="bar">
+  <div class="search">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input id="q" type="search" placeholder="電話番号・会社名・氏名で検索" autocomplete="off" enterkeyhint="search">
+  </div>
+  <div class="chips" role="group" aria-label="並び順">
+    <button class="chip" data-sort="new" aria-pressed="true">登録が新しい順</button>
+    <button class="chip" data-sort="co" aria-pressed="false">会社別</button>
+    <button class="chip" data-sort="kana" aria-pressed="false">氏名順</button>
+    <span class="count" id="count"></span>
+  </div>
+</div>
+<main>
+  <div class="list" id="list"></div>
+  <section class="tools">
+    <div>
+      <h3>Excelに書き出す</h3>
+      <p>登録した名刺をCSVファイルで保存します。Excelでそのまま開けます（画像は入りません）。</p>
+      <button class="btn ghost" id="csv">CSVを保存</button>
+      <button class="btn ghost" id="csvcopy">表をコピー</button>
+    </div>
+    <div>
+      <h3>バックアップ・別の端末へ移す</h3>
+      <p>画像も含めた全データを1つのファイルに保存します。別の端末でそのファイルを読み込めば、同じ名刺帳になります（同じ名刺は上書き、新しい名刺は追加）。</p>
+      <button class="btn ghost" id="bk">バックアップを保存</button>
+      <button class="btn ghost" id="rs">バックアップを読み込む</button>
+      <input id="rsfile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div>
+      <h3>データの保存場所</h3>
+      <p>この端末のこのブラウザの中だけに保存しています。インターネット上には送りません。ブラウザの履歴やサイトデータを消すと名刺も消えるので、ときどきバックアップを保存してください。</p>
+      <p class="note">文字の読み取りも端末の中で行います。最初の1回だけ、日本語の読み取りデータ（数MB）をダウンロードします。</p>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="fab">
+  <button class="btn yel" id="shoot"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>名刺を撮る</button>
+  <button class="btn ghost" id="manual" style="min-height:58px">手入力</button>
+</div>
+<input id="file" type="file" accept="image/*" capture="environment" hidden>
+
+<div class="ov" id="ov" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const F=[
+ ['company','会社名'],['dept','部署'],['title','役職'],['name','氏名'],['kana','よみがな'],
+ ['tel','電話'],['mobile','携帯'],['fax','FAX'],['email','メール'],['url','ウェブサイト'],
+ ['zip','郵便番号'],['address','住所'],['memo','メモ（会った場所・用件など）']
+];
+const WIDE=new Set(['address','memo','company']);
+let cards=new Map(), mode='init', sortBy='new';
+
+const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).replace(/\s+/g,'');
+const digits=s=>String(s??'').normalize('NFKC').replace(/\D/g,'');
+
+function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2600)}
+function setSync(cls,t){$('#sync').innerHTML='<span class="dot '+cls+'"></span>'+esc(t)}
+
+/* ---------- 保存（端末内のIndexedDB） ---------- */
+const DBN='meishi-cho',ST='cards';
+let idb=null;
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DBN,1);r.onupgradeneeded=()=>r.result.createObjectStore(ST,{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function tx(mode,fn){return new Promise((res,rej)=>{const t=idb.transaction(ST,mode);const st=t.objectStore(ST);const out=fn(st);t.oncomplete=()=>res(out&&out.result);t.onerror=()=>rej(t.error)})}
+async function loadAll(){
+  try{idb=await openDB();const a=await tx('readonly',st=>st.getAll());cards=new Map((a||[]).map(c=>[c.id,c]));mode='idb';setSync('ok','この端末に保存（'+cards.size+'件）')}
+  catch(e){mode='mem';setSync('warn','保存できない状態です（プライベートブラウズ等）。閉じると消えます')}
+  render();
+}
+async function put(c){
+  cards.set(c.id,c);render();
+  if(mode==='idb'){try{await tx('readwrite',st=>st.put(c));setSync('ok','この端末に保存（'+cards.size+'件）')}catch(e){toast('保存できませんでした（容量不足の可能性）')}}
+}
+async function del(id){
+  cards.delete(id);render();
+  if(mode==='idb'){try{await tx('readwrite',st=>st.delete(id));setSync('ok','この端末に保存（'+cards.size+'件）')}catch(e){toast('削除できませんでした')}}
+}
+function newId(){return 'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+
+/* ---------- 一覧 ---------- */
+function hl(text,q){
+  const t=String(text??'');if(!q)return esc(t);
+  const i=t.normalize('NFKC').toLowerCase().indexOf(q.normalize('NFKC').toLowerCase());
+  if(i<0||t.length!==t.normalize('NFKC').length)return esc(t);
+  return esc(t.slice(0,i))+'<mark>'+esc(t.slice(i,i+q.length))+'</mark>'+esc(t.slice(i+q.length));
+}
+function hlTel(text,qd){
+  const t=String(text??'');if(!qd||qd.length<2)return esc(t);
+  const d=digits(t),i=d.indexOf(qd);if(i<0)return esc(t);
+  let out='',n=0,open=false;
+  for(const ch of t){const isD=/\d/.test(ch.normalize('NFKC'));
+    if(isD&&n===i&&!open){out+='<mark>';open=true}
+    out+=esc(ch);
+    if(isD){n++;if(n===i+qd.length&&open){out+='</mark>';open=false}}}
+  return out+(open?'</mark>':'');
+}
+function match(c,q){
+  if(!q)return true;
+  const qd=digits(q),qn=norm(q);
+  if(qd.length>=2&&qd.length===q.replace(/[\s\-‐ー−()（）+＋]/g,'').normalize('NFKC').length){
+    return [c.tel,c.mobile,c.fax].some(x=>digits(x).includes(qd));
+  }
+  return ['company','dept','title','name','kana','email','address','memo','tel','mobile'].some(k=>norm(c[k]).includes(qn));
+}
+function phoneOf(c){return c.tel||c.mobile||''}
+function render(){
+  const q=$('#q').value.trim(),qd=digits(q);
+  let a=[...cards.values()].filter(c=>match(c,q));
+  if(sortBy==='new')a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0));
+  else if(sortBy==='co')a.sort((x,y)=>(x.company||'￿').localeCompare(y.company||'￿','ja')||(x.kana||x.name||'').localeCompare(y.kana||y.name||'','ja'));
+  else a.sort((x,y)=>(x.kana||x.name||'￿').localeCompare(y.kana||y.name||'￿','ja'));
+  $('#count').textContent=q?a.length+'件ヒット / 全'+cards.size+'件':'全'+cards.size+'件';
+  const L=$('#list');
+  if(!cards.size){
+    L.innerHTML=mode==='init'?'<div class="empty" style="grid-column:1/-1">読み込み中です…</div>':'<div class="empty" style="grid-column:1/-1"><div class="card">名刺 0枚</div>下の黄色いボタンで、もらった名刺を撮ってみてください。<br>文字は自動で読み取ります。</div>';
+    return;
+  }
+  if(!a.length){L.innerHTML='<div class="empty" style="grid-column:1/-1">「'+esc(q)+'」に当てはまる名刺はありません。</div>';return}
+  let last=null,h='';
+  for(const c of a){
+    if(sortBy==='co'){const g=c.company||'会社名なし';if(g!==last){h+='<div class="grp">'+esc(g)+'</div>';last=g}}
+    const tel=phoneOf(c);
+    h+='<button class="row" data-id="'+esc(c.id)+'">'+
+      (c.img?'<img class="thumb" alt="" src="'+esc(c.img)+'">':'<span class="thumb ph">画像なし</span>')+
+      '<span class="rt"><span class="co">'+hl([c.company,c.dept].filter(Boolean).join('　'),q)+'</span>'+
+      '<span class="nm">'+hl(c.name||'（氏名未入力）',q)+(c.title?'<small>'+hl(c.title,q)+'</small>':'')+'</span>'+
+      (tel?'<span class="tel">'+hlTel(tel,qd)+'</span>':'')+'</span></button>';
+  }
+  L.innerHTML=h;
+}
+
+/* ---------- シート ---------- */
+const ov=$('#ov'),sheet=$('#sheet');
+function open(html){sheet.innerHTML=html;ov.hidden=false;document.body.style.overflow='hidden';const f=sheet.querySelector('[autofocus]');if(f)f.focus()}
+function close(){ov.hidden=true;sheet.innerHTML='';document.body.style.overflow=''}
+ov.addEventListener('click',e=>{if(e.target===ov)close()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!ov.hidden)close()});
+
+function formHtml(c,title,img,status){
+  return '<div class="sh"><h2>'+esc(title)+'</h2><button class="x" data-close aria-label="閉じる">×</button></div>'+
+   (img?'<img class="big" alt="撮影した名刺" src="'+esc(img)+'">':'')+
+   (status||'')+
+   '<form id="f"><div class="g">'+F.map(([k,l])=>'<label class="'+(WIDE.has(k)?'w':'')+'">'+esc(l)+
+     (k==='memo'?'<textarea name="memo">'+esc(c.memo)+'</textarea>':'<input name="'+k+'" value="'+esc(c[k])+'"'+
+     (['tel','mobile','fax'].includes(k)?' inputmode="tel"':k==='email'?' inputmode="email"':'')+'>')+'</label>').join('')+
+   '</div><div class="acts"><button class="btn dark" type="submit">保存する</button><button class="btn ghost" type="button" data-close>やめる</button></div></form>';
+}
+function bindForm(base){
+  const f=$('#f');
+  f.addEventListener('submit',e=>{
+    e.preventDefault();
+    const c={...base};for(const [k] of F)c[k]=(f.elements[k].value||'').trim();
+    if(!c.name&&!c.company&&!phoneOf(c)){toast('氏名・会社名・電話のどれかを入れてください');return}
+    c.updatedAt=Date.now();if(!c.createdAt)c.createdAt=Date.now();
+    put(c);close();toast('保存しました');
+  });
+}
+sheet.addEventListener('click',e=>{
+  if(e.target.closest('[data-close]'))close();
+  const cp=e.target.closest('[data-copy]');
+  if(cp){navigator.clipboard.writeText(cp.dataset.copy).then(()=>toast('コピーしました'),()=>toast('コピーできませんでした'))}
+});
+
+function showDetail(id){
+  const c=cards.get(id);if(!c)return;
+  const telRow=(v)=>v?'<div class="telrow"><a href="tel:'+esc(digits(v))+'">'+esc(v)+'</a><button class="mini" data-copy="'+esc(v)+'">コピー</button></div>':'';
+  const rows=[
+    ['会社名',esc(c.company)],['部署',esc(c.dept)],['役職',esc(c.title)],
+    ['電話',telRow(c.tel)],['携帯',telRow(c.mobile)],['FAX',esc(c.fax)],
+    ['メール',c.email?esc(c.email)+' <button class="mini" data-copy="'+esc(c.email)+'">コピー</button>':''],
+    ['ウェブ',/^https:\/\//.test(c.url||'')?'<a href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url)+'</a>':esc(c.url)],
+    ['住所',esc([c.zip?'〒'+c.zip:'',c.address].filter(Boolean).join(' '))],['メモ',esc(c.memo).replace(/\n/g,'<br>')],
+    ['登録日',c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'']
+  ].filter(r=>r[1]);
+  open('<div class="sh"><h2>'+esc(c.company||'名刺')+'</h2><button class="x" data-close aria-label="閉じる">×</button></div>'+
+    (c.img?'<img class="big" alt="名刺の画像" src="'+esc(c.img)+'">':'')+
+    '<dl class="dl"><dt>氏名</dt><dd class="n">'+esc(c.name||'（未入力）')+(c.kana?'<div class="note">'+esc(c.kana)+'</div>':'')+'</dd>'+
+    rows.map(r=>'<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>').join('')+'</dl>'+
+    '<p class="note">電話番号を押すと発信できます（アプリによっては反応しないので、その時はコピーしてください）。</p>'+
+    '<div class="acts"><button class="btn dark" id="edit">修正する</button><button class="btn danger" id="rm">削除</button></div>');
+  $('#edit').onclick=()=>{open(formHtml(c,'名刺を修正',c.img));bindForm(c)};
+  $('#rm').onclick=e=>{
+    const b=e.currentTarget;
+    if(b.dataset.sure){del(id);close();toast('削除しました');}
+    else{b.dataset.sure='1';b.textContent='もう一度押すと削除';}
+  };
+}
+$('#list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)showDetail(r.dataset.id)});
+
+/* ---------- 撮影と読み取り（Tesseract.jsで端末内OCR） ---------- */
+// 名刺のOCR結果（行の配列）から項目を推定する。lines: [{text, h}]  h=文字の高さ(px)
+function parseCard(lines){
+  const Z=s=>String(s||'').normalize('NFKC');
+  const out={company:'',dept:'',title:'',name:'',kana:'',tel:'',mobile:'',fax:'',email:'',url:'',zip:'',address:'',memo:''};
+  const used=new Set();
+  // CJKの間に入った余計な空白を詰める
+  const tidy=s=>Z(s).replace(/\s+/g,' ').replace(/([　-鿿＀-￯])\s+(?=[　-鿿＀-￯])/g,'$1').trim();
+  // 数字の中に紛れた o/O/l/I を直し、〒の読み違い(T)を直す
+  const fix=s=>s.replace(/(?<=\d)[oO]|[oO](?=\d)/g,'0').replace(/(?<=\d)[lI|](?=\d)/g,'1').replace(/(^|\s)[TＴ]\s?(?=\d{3}-\d{4})/,'$1〒');
+  const L=lines.map((l,i)=>({i,raw:fix(tidy(l.text)),h:l.h||0})).filter(l=>l.raw);
+  const telRe=/(\+?81[-\s]?)?\(?0\d{1,4}\)?[-\s.]?\d{1,4}[-\s.]?\d{3,4}/g;
+  const fmtTel=s=>s.replace(/\s+/g,'').replace(/[.]/g,'-').replace(/^\+?81-?/,'0').replace(/^00/,'0');
+  for(const l of L){
+    const t=l.raw;
+    const em=t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/); if(em&&!out.email){out.email=em[0];used.add(l.i)}
+    const u=t.match(/(https?:\/\/|www\.)[\w./?=&%~#-]+/i); if(u&&!out.url){out.url=u[0];used.add(l.i)}
+    const z=t.match(/〒\s?(\d{3})-?(\d{4})/)||t.match(/(\d{3})-(\d{4})(?!\d)/);
+    if(z&&/〒|[都道府県]|市|町|区|村/.test(t)&&!out.zip){out.zip=z[1]+'-'+z[2];used.add(l.i)}
+    // 電話番号はラベルの直後の番号に割り当てる
+    const parts=[...t.matchAll(telRe)];
+    for(const m of parts){
+      const num=fmtTel(m[0]); if(num.replace(/\D/g,'').length<9)continue;
+      const before=t.slice(Math.max(0,m.index-12),m.index).toLowerCase();
+      const isFax=/fax|ファクス|ﾌｧｯｸｽ|ファックス|f\s*[.:]?\s*$/.test(before);
+      const isMob=/携帯|mobile|cell|mob|m\s*[.:]?\s*$/.test(before)||/^0[789]0/.test(num);
+      if(isFax){if(!out.fax)out.fax=num}
+      else if(isMob){if(!out.mobile)out.mobile=num}
+      else if(!out.tel)out.tel=num;
+      used.add(l.i);
+    }
+  }
+  // 住所（郵便番号の行、または都道府県・市区町村を含む行）
+  for(const l of L){
+    const t=l.raw;
+    if(/(東京都|北海道|大阪府|京都府|..県|..?.?市|..?区|..?町\d|丁目|番地)/.test(t)&&!/tel|fax|携帯|@/i.test(t)&&/\d|丁目|番地/.test(t)){
+      let a=t.replace(/〒\s?\d{3}-?\d{4}\d?|^\d{3}-\d{4}/,'').replace(/([^\x00-\x7f])\s+(?=[\d])|(\d)\s+(?=[^\x00-\x7f])/g,'$1$2').trim();
+      if(a.length>=5){out.address=out.address?out.address+' '+a:a;used.add(l.i);if(out.address.length>15)break}
+    }
+  }
+  const companyRe=/(株式会社|有限会社|合同会社|合資会社|㈱|㈲|\(株\)|\(有\)|co\.,?\s?ltd|inc\.?|corporation|工業|製作所|建設|商事|興商|産業|工務店|電設|技研|組$)/i;
+  const titleRe=/(代表取締役|取締役|社長|副社長|会長|専務|常務|執行役員|本部長|部長|次長|課長|係長|主任|主査|所長|工場長|室長|店長|班長|マネージャー|リーダー|担当|営業|技師|director|manager|president|ceo|engineer)/i;
+  const deptRe=/(本部|事業部|部|課|室|グループ|チーム|センター|工場|営業所|支店|事務所|係)$|(本部|事業部|部|課|室|センター|工場|営業所|支店)\s/;
+  const free=()=>L.filter(l=>!used.has(l.i));
+  for(const l of free()){ if(!out.company&&companyRe.test(l.raw)){out.company=l.raw;used.add(l.i)} }
+  for(const l of free()){
+    const t=l.raw;
+    const tm=t.match(titleRe);
+    if(tm&&t.length<=24){
+      // 「製造部 課長」のように部署と役職が同じ行の場合
+      const idx=t.indexOf(tm[0]);
+      const pre=t.slice(0,idx).trim();
+      if(pre&&deptRe.test(pre+' ')&&!out.dept){out.dept=pre;out.title=out.title||t.slice(idx).trim()}
+      else if(!out.title)out.title=t;
+      used.add(l.i);
+    }
+  }
+  for(const l of free()){ if(!out.dept&&deptRe.test(l.raw+' ')&&l.raw.length<=30){out.dept=l.raw;used.add(l.i)} }
+  // 氏名：残りの行のうち、文字が一番大きい日本語の短い行
+  const cand=free().filter(l=>{const c=l.raw.replace(/\s/g,'');return /^[一-鿿々ぁ-ヿ]{2,8}$/.test(c)});
+  cand.sort((a,b)=>b.h-a.h);
+  if(cand[0]){const c=cand[0].raw.replace(/\s/g,'');out.name=c;used.add(cand[0].i)}
+  // ローマ字表記（よみがなの代わり）
+  for(const l of free()){ if(!out.kana&&/^[A-Za-z][A-Za-z.\-]+\s+[A-Za-z][A-Za-z.\-]+$/.test(l.raw)&&!/co|ltd|inc|corp/i.test(l.raw)){out.kana=l.raw;used.add(l.i)} }
+  return out;
+}
+
+function loadImg(file){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>res({i,u});i.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};i.src=u})}
+function shrink(img,max,q){
+  const s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+  const cv=document.createElement('canvas');cv.width=Math.round(img.naturalWidth*s);cv.height=Math.round(img.naturalHeight*s);
+  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL('image/jpeg',q);
+}
+// 読み取り用：幅1000pxに揃えて白黒・コントラスト強め
+function forOcr(img){
+  const s=1000/Math.max(img.naturalWidth,img.naturalHeight);
+  const cv=document.createElement('canvas');cv.width=Math.round(img.naturalWidth*s);cv.height=Math.round(img.naturalHeight*s);
+  const x=cv.getContext('2d');x.drawImage(img,0,0,cv.width,cv.height);
+  const d=x.getImageData(0,0,cv.width,cv.height),p=d.data;
+  for(let k=0;k<p.length;k+=4){let g=.299*p[k]+.587*p[k+1]+.114*p[k+2];g=Math.max(0,Math.min(255,(g-128)*1.5+140));p[k]=p[k+1]=p[k+2]=g}
+  x.putImageData(d,0,0);return cv;
+}
+let worker=null,workerP=null,progCb=null;
+function getWorker(){
+  if(worker)return Promise.resolve(worker);
+  if(workerP)return workerP;
+  if(!window.Tesseract)return Promise.reject(new Error('noTesseract'));
+  workerP=Tesseract.createWorker('jpn+eng',1,{logger:m=>{if(progCb)progCb(m)}}).then(async w=>{await w.setParameters({tessedit_pageseg_mode:'11'});worker=w;return w}).catch(e=>{workerP=null;throw e});
+  return workerP;
+}
+async function ocr(cv,onProg){
+  progCb=onProg;
+  const w=await getWorker();
+  const r=await w.recognize(cv,{},{blocks:true,text:true});
+  const lines=[];
+  for(const b of r.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[])lines.push({text:l.text,h:l.bbox.y1-l.bbox.y0});
+  return {fields:parseCard(lines),raw:lines.map(l=>l.text.trim()).filter(Boolean).join('\n')};
+}
+async function onFile(file){
+  if(!file)return;
+  let im;try{im=await loadImg(file)}catch(e){toast('この画像は開けませんでした。JPEGかPNGで試してください');return}
+  const thumb=shrink(im.i,720,.62);
+  const base={id:newId(),img:thumb};
+  open(formHtml(base,'名刺を登録',thumb,'<div class="prog" id="prog"><span class="spin"></span><span id="progt">文字を読み取る準備をしています…</span></div>'));
+  bindForm(base);
+  try{
+    const cv=forOcr(im.i);URL.revokeObjectURL(im.u);
+    const r=await ocr(cv,m=>{const t=$('#progt');if(!t)return;
+      const pc=Math.round((m.progress||0)*100);
+      t.textContent=/loading|load/.test(m.status||'')&&!/recogniz/.test(m.status)?'読み取りデータを準備中… '+pc+'%（初回のみ時間がかかります）':/recogniz/.test(m.status||'')?'文字を読み取っています… '+pc+'%':'準備中…'});
+    const f=$('#f');if(!f)return;
+    for(const [k] of F){const el=f.elements[k];if(el&&!el.value&&r.fields[k])el.value=r.fields[k]}
+    const p=$('#prog');
+    if(p)p.outerHTML='<p class="note">読み取りました。自動の読み取りは間違うことがあります。下の読み取った文字も見ながら、直してから「保存する」を押してください。</p><details class="raw"><summary>読み取った文字をすべて見る</summary><textarea readonly>'+esc(r.raw)+'</textarea></details>';
+  }catch(e){
+    const p=$('#prog');if(!p)return;
+    p.outerHTML='<p class="note err">'+(e&&e.message==='noTesseract'?'読み取りの部品を読み込めませんでした。インターネットにつながっているか確認してください。手で入力もできます。':'読み取りに失敗しました。手で入力してください。')+'</p>';
+  }
+}
+$('#shoot').onclick=()=>{$('#file').value='';$('#file').click()};
+$('#file').onchange=e=>onFile(e.target.files[0]);
+$('#manual').onclick=()=>{const b={id:newId(),img:''};open(formHtml(b,'名刺を手入力'));bindForm(b)};
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&/^image\//.test(f.type))onFile(f)});
+
+/* ---------- 検索・並び替え ---------- */
+$('#q').addEventListener('input',render);
+document.querySelectorAll('.chip').forEach(b=>b.onclick=()=>{
+  sortBy=b.dataset.sort;document.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  try{localStorage.setItem('meishi.sort',sortBy)}catch(e){}render();
+});
+try{const s=localStorage.getItem('meishi.sort');if(s){const b=document.querySelector('.chip[data-sort="'+s+'"]');if(b)b.click()}}catch(e){}
+
+/* ---------- CSV ---------- */
+function table(){
+  const a=[...cards.values()].sort((x,y)=>(x.createdAt||0)-(y.createdAt||0));
+  return [['登録日',...F.map(f=>f[1])],...a.map(c=>[c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'',...F.map(f=>c[f[0]]??'')])];
+}
+function csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';return '﻿'+table().map(r=>r.map(q).join(',')).join('\r\n')}
+function tsv(){return table().map(r=>r.map(v=>String(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n')}
+function stamp(){const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')}
+function save(name,data,type){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+}
+$('#csv').onclick=()=>{if(!cards.size){toast('まだ名刺がありません');return}save('名刺一覧_'+stamp()+'.csv',csv(),'text/csv')};
+$('#csvcopy').onclick=()=>{
+  if(!cards.size){toast('まだ名刺がありません');return}
+  navigator.clipboard.writeText(tsv()).then(()=>toast('コピーしました。Excelに貼り付けできます'),()=>toast('コピーできませんでした'));
+};
+$('#bk').onclick=()=>{if(!cards.size){toast('まだ名刺がありません');return}save('名刺帳バックアップ_'+stamp()+'.json',JSON.stringify({app:'meishi-cho',v:1,cards:[...cards.values()]}),'application/json')};
+$('#rs').onclick=()=>{$('#rsfile').value='';$('#rsfile').click()};
+$('#rsfile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const j=JSON.parse(await f.text());
+    if(!j||j.app!=='meishi-cho'||!Array.isArray(j.cards))throw 0;
+    let n=0;
+    for(const x of j.cards){
+      if(!x||typeof x.id!=='string')continue;
+      const c={id:x.id};for(const [k] of F)c[k]=typeof x[k]==='string'?x[k]:'';
+      c.img=typeof x.img==='string'&&/^data:image\/(jpeg|png|webp);base64,/.test(x.img)?x.img:'';
+      c.createdAt=+x.createdAt||Date.now();c.updatedAt=+x.updatedAt||c.createdAt;
+      const old=cards.get(c.id);if(old&&(old.updatedAt||0)>c.updatedAt)continue;
+      await put(c);n++;
+    }
+    toast(n+'件を読み込みました');
+  }catch(err){toast('この名刺帳のバックアップファイルではないようです')}
+};
+
+/* ---------- 起動 ---------- */
+render();
+loadAll();
+// 読み取りの部品は、最初の撮影を待たずに裏で準備しておく
+window.addEventListener('load',()=>{setTimeout(()=>{getWorker().catch(()=>{})},1500)});
+}
+</script>
+</body>
+</html>
