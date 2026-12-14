@@ -2,12 +2,16 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>名刺帳</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="名刺帳">
 <meta name="theme-color" content="#ffd84a">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -88,6 +92,18 @@ label textarea{min-height:70px;resize:vertical}
 .tools p{margin:0 0 10px;color:var(--sub);font-size:14px}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:30;font-size:14px;max-width:90vw}
 .toast[hidden]{display:none}
+header{padding-top:calc(22px + env(safe-area-inset-top))}
+.tags{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.tagf{font-size:13px;min-height:36px;padding:6px 12px}
+.tagsel{border:1px solid var(--line);background:none;border-radius:999px;padding:8px 14px;font-size:15px;min-height:40px}
+.tagsel[aria-pressed=true]{background:var(--yel);color:var(--yelink);border-color:var(--yel);font-weight:700}
+.tagadd{display:flex;gap:8px;margin-top:8px}.tagadd input{flex:1;padding:9px 12px;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.tg{display:inline-block;font-size:11px;line-height:1;padding:4px 7px;border-radius:999px;background:var(--panel);color:var(--sub);margin:4px 4px 0 0;border:1px solid var(--line)}
+.tg.on{background:var(--yel);color:var(--yelink);border-color:var(--yel)}
+.fixrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tip{background:var(--panel);border-radius:14px;padding:12px 14px;margin:8px 0 0;font-size:14px;display:flex;gap:10px;align-items:flex-start}
+.tip p{margin:0;flex:1}.tip b{font-weight:700}
+.tagman{display:flex;gap:8px;flex-wrap:wrap}
 .raw{margin-top:10px}.lines{display:flex;flex-direction:column;gap:6px;margin-top:6px}.ln{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}.ln span{flex:1;font-size:15px;word-break:break-all}.ln select{font-size:14px;min-height:36px;max-width:42%;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.cropcv{width:100%;height:auto;touch-action:none;border-radius:10px;margin:6px 0;display:block}#pastet{width:100%;min-height:120px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px}.raw summary{cursor:pointer;color:var(--sub);font-size:14px;min-height:36px}.raw textarea{width:100%;min-height:140px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel)}
 </style>
 </head>
@@ -96,6 +112,7 @@ label textarea{min-height:70px;resize:vertical}
 <header>
   <h1>名刺帳</h1>
   <div class="meta"><span id="sync"><span class="dot"></span>保存先を確認しています</span></div>
+  <div class="tip" id="a2hs" hidden><p><b>iPhoneのアプリにする：</b>下の共有ボタン（四角から上向き矢印）→「ホーム画面に追加」→「追加」。ホーム画面のアイコンから開くと、アプリとして使えます。<br><span class="note">ホーム画面のアプリとSafariでは保存場所が別です。Safariで登録した名刺は「バックアップを保存」→アプリ側で「バックアップを読み込む」で移せます。</span></p><button class="x" id="a2hsx" aria-label="閉じる">×</button></div>
 </header>
 <div class="bar">
   <div class="search">
@@ -108,6 +125,7 @@ label textarea{min-height:70px;resize:vertical}
     <button class="chip" data-sort="kana" aria-pressed="false">氏名順</button>
     <span class="count" id="count"></span>
   </div>
+  <div class="chips" id="tagbar" role="group" aria-label="タグで絞り込む"></div>
 </div>
 <main>
   <div class="list" id="list"></div>
@@ -124,6 +142,16 @@ label textarea{min-height:70px;resize:vertical}
       <button class="btn ghost" id="bk">バックアップを保存</button>
       <button class="btn ghost" id="rs">バックアップを読み込む</button>
       <input id="rsfile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div>
+      <h3>タグの整理</h3>
+      <p>名刺の登録・修正画面でタグを付けられます。ここでは使わなくなったタグを消せます（名刺からも外れます）。</p>
+      <div class="tagman" id="tagman"></div>
+    </div>
+    <div>
+      <h3>漢数字を数字に直す</h3>
+      <p>登録済みの全部の名刺で、住所の漢数字（三丁目→3丁目など）と全角の英数字を、半角の数字・英字に直します。四日市などの地名は変えません。</p>
+      <button class="btn ghost" id="kanall">まとめて直す</button>
     </div>
     <div>
       <h3>データの保存場所</h3>
@@ -153,7 +181,8 @@ const F=[
  ['zip','郵便番号'],['address','住所'],['memo','メモ（会った場所・用件など）']
 ];
 const WIDE=new Set(['address','memo','company']);
-let cards=new Map(), mode='init', sortBy='new';
+let cards=new Map(), mode='init', sortBy='new', tagFilter='';
+const DEF_TAGS=['仕事','プライベート'];
 
 const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).replace(/\s+/g,'');
 const digits=s=>String(s??'').normalize('NFKC').replace(/\D/g,'');
@@ -204,22 +233,35 @@ function match(c,q){
   if(qd.length>=2&&qd.length===q.replace(/[\s\-‐ー−()（）+＋]/g,'').normalize('NFKC').length){
     return [c.tel,c.mobile,c.fax].some(x=>digits(x).includes(qd));
   }
-  return ['company','dept','title','name','kana','email','address','memo','tel','mobile'].some(k=>norm(c[k]).includes(qn));
+  return ['company','dept','title','name','kana','email','address','memo','tel','mobile'].some(k=>norm(c[k]).includes(qn))||(c.tags||[]).some(t=>norm(t).includes(qn));
 }
 function phoneOf(c){return c.tel||c.mobile||''}
+function customTags(){try{const a=JSON.parse(localStorage.getItem('meishi.tags')||'[]');return Array.isArray(a)?a.filter(x=>typeof x==='string'):[]}catch(e){return []}}
+function saveCustomTags(a){try{localStorage.setItem('meishi.tags',JSON.stringify(a))}catch(e){}}
+function allTags(){let hid=[];try{hid=JSON.parse(localStorage.getItem('meishi.hidetags')||'[]')}catch(e){}const set=new Set([...DEF_TAGS.filter(t=>!hid.includes(t)),...customTags()]);for(const c of cards.values())for(const t of c.tags||[])set.add(t);return [...set]}
+function renderTags(){
+  const bar=$('#tagbar');if(!bar)return;
+  const used=new Set();for(const c of cards.values())for(const t of c.tags||[])used.add(t);
+  const tags=allTags().filter(t=>used.has(t)||t===tagFilter);
+  if(tagFilter&&!tags.includes(tagFilter))tagFilter='';
+  bar.innerHTML=tags.length?'<button class="chip tagf" data-tag="" aria-pressed="'+(!tagFilter)+'">すべて</button>'+tags.map(t=>{const n=[...cards.values()].filter(c=>(c.tags||[]).includes(t)).length;return '<button class="chip tagf" data-tag="'+esc(t)+'" aria-pressed="'+(t===tagFilter)+'">'+esc(t)+' '+n+'</button>'}).join(''):'';
+  const man=$('#tagman');
+  if(man)man.innerHTML=allTags().map(t=>'<button class="mini" data-deltag="'+esc(t)+'">'+esc(t)+' ×</button>').join('')||'<span class="note">タグはまだありません</span>';
+}
 function render(){
   const q=$('#q').value.trim(),qd=digits(q);
-  let a=[...cards.values()].filter(c=>match(c,q));
+  renderTags();
+  let a=[...cards.values()].filter(c=>match(c,q)&&(!tagFilter||(c.tags||[]).includes(tagFilter)));
   if(sortBy==='new')a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0));
   else if(sortBy==='co')a.sort((x,y)=>(x.company||'￿').localeCompare(y.company||'￿','ja')||(x.kana||x.name||'').localeCompare(y.kana||y.name||'','ja'));
   else a.sort((x,y)=>(x.kana||x.name||'￿').localeCompare(y.kana||y.name||'￿','ja'));
-  $('#count').textContent=q?a.length+'件ヒット / 全'+cards.size+'件':'全'+cards.size+'件';
+  $('#count').textContent=(q||tagFilter)?a.length+'件 / 全'+cards.size+'件':'全'+cards.size+'件';
   const L=$('#list');
   if(!cards.size){
     L.innerHTML=mode==='init'?'<div class="empty" style="grid-column:1/-1">読み込み中です…</div>':'<div class="empty" style="grid-column:1/-1"><div class="card">名刺 0枚</div>下の黄色いボタンで、もらった名刺を撮ってみてください。<br>文字は自動で読み取ります。</div>';
     return;
   }
-  if(!a.length){L.innerHTML='<div class="empty" style="grid-column:1/-1">「'+esc(q)+'」に当てはまる名刺はありません。</div>';return}
+  if(!a.length){L.innerHTML='<div class="empty" style="grid-column:1/-1">'+(q?'「'+esc(q)+'」':'')+(tagFilter?'タグ「'+esc(tagFilter)+'」':'')+'に当てはまる名刺はありません。</div>';return}
   let last=null,h='';
   for(const c of a){
     if(sortBy==='co'){const g=c.company||'会社名なし';if(g!==last){h+='<div class="grp">'+esc(g)+'</div>';last=g}}
@@ -228,7 +270,8 @@ function render(){
       (c.img?'<img class="thumb" alt="" src="'+esc(c.img)+'">':'<span class="thumb ph">画像なし</span>')+
       '<span class="rt"><span class="co">'+hl([c.company,c.dept].filter(Boolean).join('　'),q)+'</span>'+
       '<span class="nm">'+hl(c.name||'（氏名未入力）',q)+(c.title?'<small>'+hl(c.title,q)+'</small>':'')+'</span>'+
-      (tel?'<span class="tel">'+hlTel(tel,qd)+'</span>':'')+'</span></button>';
+      (tel?'<span class="tel">'+hlTel(tel,qd)+'</span>':'')+
+      ((c.tags||[]).length?'<span>'+c.tags.map(t=>'<span class="tg'+(t===tagFilter?' on':'')+'">'+esc(t)+'</span>').join('')+'</span>':'')+'</span></button>';
   }
   L.innerHTML=h;
 }
@@ -247,13 +290,33 @@ function formHtml(c,title,img,status){
    '<form id="f"><div class="g">'+F.map(([k,l])=>'<label class="'+(WIDE.has(k)?'w':'')+'">'+esc(l)+
      (k==='memo'?'<textarea name="memo">'+esc(c.memo)+'</textarea>':'<input name="'+k+'" value="'+esc(c[k])+'"'+
      (['tel','mobile','fax'].includes(k)?' inputmode="tel"':k==='email'?' inputmode="email"':'')+'>')+'</label>').join('')+
-   '</div><div class="acts"><button class="btn dark" type="submit">保存する</button><button class="btn ghost" type="button" data-close>やめる</button></div></form>';
+   '</div><div class="fixrow"><button type="button" class="btn ghost" id="kanfix">漢数字・全角を数字に直す</button></div>'+
+   '<div style="margin-top:14px"><div style="font-size:13px;color:var(--sub)">タグ（押して付ける・外す）</div><div class="tags" id="ftags">'+
+     [...new Set([...allTags(),...(c.tags||[])])].map(t=>'<button type="button" class="tagsel" data-t="'+esc(t)+'" aria-pressed="'+((c.tags||[]).includes(t))+'">'+esc(t)+'</button>').join('')+
+   '</div><div class="tagadd"><input id="newtag" placeholder="新しいタグ（例：取引先、展示会）" enterkeyhint="done"><button type="button" class="btn ghost" id="addtag" style="min-height:42px">追加</button></div></div>'+
+   '<div class="acts"><button class="btn dark" type="submit">保存する</button><button class="btn ghost" type="button" data-close>やめる</button></div></form>';
+}
+function fixForm(f){
+  let n=0;
+  for(const [k] of F){const el=f.elements[k];if(!el||k==='memo')continue;let v=KAN.half(el.value);if(k==='address')v=KAN.conv(v);if(v!==el.value){el.value=v;n++}}
+  return n;
 }
 function bindForm(base){
   const f=$('#f');
+  $('#kanfix').onclick=()=>{const n=fixForm(f);toast(n?n+'か所を直しました':'直すところはありませんでした')};
+  const ft=$('#ftags');
+  ft.addEventListener('click',e=>{const b=e.target.closest('.tagsel');if(b)b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true')});
+  const add=()=>{const i=$('#newtag'),t=i.value.trim().replace(/\s+/g,' ').slice(0,20);if(!t)return;
+    let b=[...ft.querySelectorAll('.tagsel')].find(x=>x.dataset.t===t);
+    if(!b){b=document.createElement('button');b.type='button';b.className='tagsel';b.dataset.t=t;b.textContent=t;ft.appendChild(b);
+      const cs=customTags();if(!cs.includes(t)&&!DEF_TAGS.includes(t)){cs.push(t);saveCustomTags(cs)}}
+    b.setAttribute('aria-pressed','true');i.value=''};
+  $('#addtag').onclick=add;
+  $('#newtag').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();add()}});
   f.addEventListener('submit',e=>{
     e.preventDefault();
     const c={...base};for(const [k] of F)c[k]=(f.elements[k].value||'').trim();
+    c.tags=[...f.querySelectorAll('.tagsel[aria-pressed=true]')].map(b=>b.dataset.t);
     if(!c.name&&!c.company&&!phoneOf(c)){toast('氏名・会社名・電話のどれかを入れてください');return}
     c.updatedAt=Date.now();if(!c.createdAt)c.createdAt=Date.now();
     put(c);close();toast('保存しました');
@@ -274,6 +337,7 @@ function showDetail(id){
     ['メール',c.email?esc(c.email)+' <button class="mini" data-copy="'+esc(c.email)+'">コピー</button>':''],
     ['ウェブ',/^https:\/\//.test(c.url||'')?'<a href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url)+'</a>':esc(c.url)],
     ['住所',esc([c.zip?'〒'+c.zip:'',c.address].filter(Boolean).join(' '))],['メモ',esc(c.memo).replace(/\n/g,'<br>')],
+    ['タグ',(c.tags||[]).map(t=>'<span class="tg on">'+esc(t)+'</span>').join('')],
     ['登録日',c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'']
   ].filter(r=>r[1]);
   open('<div class="sh"><h2>'+esc(c.company||'名刺')+'</h2><button class="x" data-close aria-label="閉じる">×</button></div>'+
@@ -294,6 +358,33 @@ $('#list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)sh
 /* ---------- 撮影と読み取り（PaddleOCRを端末内で実行） ---------- */
 // 名刺の画像を読み取り向けに整える（ブラウザでもnodeでも動く純粋関数）
 // g: Uint8Array(グレー), w,h
+// 住所の漢数字を数字に（三丁目→3丁目、十二番地→12番地、一の二→1-2）。四日市・三重などの地名は変えない
+const KAN=(()=>{
+const D={'〇':0,'零':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+function val(s){
+  if(!/[十百千]/.test(s))return s.split('').map(c=>D[c]).join('');
+  let total=0,cur=0;
+  for(const c of s){
+    if(c in D){cur=D[c]}
+    else{const u=c==='十'?10:c==='百'?100:1000;total+=(cur||1)*u;cur=0}
+  }
+  return String(total+cur);
+}
+const N='[〇零一二三四五六七八九十百千]+';
+const SUF='(?:丁目|番地|番(?!町)|号(?!線)|階|丁(?!寧)|条|F)';
+function conv(s){
+  s=String(s||'');
+  // 「一の二の三」「一ー二」のような続き番号（後ろに番地などが続く時）
+  s=s.replace(new RegExp('('+N+')(?:\\s*[の\\-－ー‐−]\\s*('+N+'))+(?=\\s*'+SUF+'|\\s*$|\\s)','g'),m=>m.split(/\s*[の\-－ー‐−]\s*/).map(x=>/^[〇零一二三四五六七八九十百千]+$/.test(x.trim())?val(x.trim()):x).join('-'));
+  // 番地などの前の漢数字
+  s=s.replace(new RegExp('('+N+')(?='+SUF+')','g'),(m,a)=>val(a));
+  s=s.replace(new RegExp('第('+N+')','g'),(m,a)=>'第'+val(a));
+  return s;
+}
+// 全角英数字・記号を半角に（住所・電話・メールなど）
+function half(s){return String(s||'').replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g,' ')}
+return {conv,half,val};
+})();
 const PRE=(()=>{
 function gray(rgba,w,h){const g=new Uint8Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(rgba[j]*77+rgba[j+1]*150+rgba[j+2]*29)>>8;return g}
 function scale(g,w,h,nw,nh){ // 面積平均（縮小）/最近傍以上の双線形（拡大）
@@ -610,7 +701,7 @@ function showLines(lines,msg){
 function bindTools(st){
   const pb=$('#pasteb');
   if(pb)pb.onclick=()=>{const t=$('#pastet').value;if(!t.trim()){toast('先に文字を貼り付けてください');return}
-    const lines=t.split(/\r?\n/).map(x=>({text:x,h:0}));setFields(parseCard(lines),true);
+    const lines=t.split(/\r?\n/).map(x=>({text:x,h:0}));const pc=parseCard(lines);pc.address=KAN.conv(KAN.half(pc.address));setFields(pc,true);
     showLines(lines,'貼り付けた文字から入力しました。違うところを直して「保存する」を押してください。');$('#pasted').open=false;
     $('#f').scrollIntoView({behavior:'smooth',block:'start'})};
   if(!st)return;
@@ -647,7 +738,8 @@ async function runOcr(st,overwrite){
   try{
     const lines=await ocrLines(st.src,st.rect).finally(()=>{engProg=null});
     if(!$('#f'))return;
-    setFields(parseCard(lines),overwrite);
+    const pc=parseCard(lines);for(const k in pc)if(typeof pc[k]==='string'&&k!=='memo')pc[k]=KAN.half(pc[k]);pc.address=KAN.conv(pc.address);
+    setFields(pc,overwrite);
     showLines(lines,lines.length?'読み取りました。違うところを直してから「保存する」を押してください。':'文字が見つかりませんでした。名刺が大きく写るように撮り直すか、下の「読み取る範囲を直して読み直す」を使ってください。');
   }catch(e){
     console.error(e);
@@ -674,16 +766,29 @@ document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.f
 
 /* ---------- 検索・並び替え ---------- */
 $('#q').addEventListener('input',render);
-document.querySelectorAll('.chip').forEach(b=>b.onclick=()=>{
-  sortBy=b.dataset.sort;document.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===b));
+document.querySelectorAll('.chip[data-sort]').forEach(b=>b.onclick=()=>{
+  sortBy=b.dataset.sort;document.querySelectorAll('.chip[data-sort]').forEach(x=>x.setAttribute('aria-pressed',x===b));
   try{localStorage.setItem('meishi.sort',sortBy)}catch(e){}render();
 });
+$('#tagbar').addEventListener('click',e=>{const b=e.target.closest('[data-tag]');if(!b)return;tagFilter=b.dataset.tag;try{localStorage.setItem('meishi.tagf',tagFilter)}catch(e){}render()});
+try{tagFilter=localStorage.getItem('meishi.tagf')||''}catch(e){}
+$('#tagman').addEventListener('click',async e=>{const b=e.target.closest('[data-deltag]');if(!b)return;const t=b.dataset.deltag;
+  const n=[...cards.values()].filter(c=>(c.tags||[]).includes(t)).length;
+  if(n&&!b.dataset.sure){b.dataset.sure='1';b.textContent=t+'：'+n+'件から外す？もう一度押す';return}
+  saveCustomTags(customTags().filter(x=>x!==t));
+  for(const c of [...cards.values()])if((c.tags||[]).includes(t))await put({...c,tags:c.tags.filter(x=>x!==t),updatedAt:Date.now()});
+  if(DEF_TAGS.includes(t)){try{const h=JSON.parse(localStorage.getItem('meishi.hidetags')||'[]');h.push(t);localStorage.setItem('meishi.hidetags',JSON.stringify(h))}catch(e){}}
+  if(tagFilter===t)tagFilter='';render();toast('タグ「'+t+'」を消しました')});
+$('#kanall').onclick=async()=>{
+  let n=0;for(const c of [...cards.values()]){const d={...c};for(const [k] of F){if(k==='memo'||typeof d[k]!=='string')continue;d[k]=KAN.half(d[k]);if(k==='address')d[k]=KAN.conv(d[k])}
+    if(F.some(([k])=>d[k]!==c[k])){d.updatedAt=Date.now();await put(d);n++}}
+  toast(n?n+'件の名刺を直しました':'直すところはありませんでした')};
 try{const s=localStorage.getItem('meishi.sort');if(s){const b=document.querySelector('.chip[data-sort="'+s+'"]');if(b)b.click()}}catch(e){}
 
 /* ---------- CSV ---------- */
 function table(){
   const a=[...cards.values()].sort((x,y)=>(x.createdAt||0)-(y.createdAt||0));
-  return [['登録日',...F.map(f=>f[1])],...a.map(c=>[c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'',...F.map(f=>c[f[0]]??'')])];
+  return [['登録日',...F.map(f=>f[1]),'タグ'],...a.map(c=>[c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'',...F.map(f=>c[f[0]]??''),(c.tags||[]).join('・')])];
 }
 function csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';return '﻿'+table().map(r=>r.map(q).join(',')).join('\r\n')}
 function tsv(){return table().map(r=>r.map(v=>String(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n')}
@@ -709,6 +814,7 @@ $('#rsfile').onchange=async e=>{
       if(!x||typeof x.id!=='string')continue;
       const c={id:x.id};for(const [k] of F)c[k]=typeof x[k]==='string'?x[k]:'';
       c.img=typeof x.img==='string'&&/^data:image\/(jpeg|png|webp);base64,/.test(x.img)?x.img:'';
+      c.tags=Array.isArray(x.tags)?x.tags.filter(t=>typeof t==='string'&&t.trim()).map(t=>t.trim().slice(0,20)).slice(0,20):[];
       c.createdAt=+x.createdAt||Date.now();c.updatedAt=+x.updatedAt||c.createdAt;
       const old=cards.get(c.id);if(old&&(old.updatedAt||0)>c.updatedAt)continue;
       await put(c);n++;
@@ -716,6 +822,14 @@ $('#rsfile').onchange=async e=>{
     toast(n+'件を読み込みました');
   }catch(err){toast('この名刺帳のバックアップファイルではないようです')}
 };
+
+/* ---------- iPhoneのアプリとして使う ---------- */
+if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+const standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let tipOff=false;try{tipOff=localStorage.getItem('meishi.a2hs')==='off'}catch(e){}
+if(ios&&!standalone&&!tipOff){$('#a2hs').hidden=false}
+$('#a2hsx').onclick=()=>{$('#a2hs').hidden=true;try{localStorage.setItem('meishi.a2hs','off')}catch(e){}};
 
 /* ---------- 起動 ---------- */
 render();
