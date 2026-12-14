@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-title" content="名刺帳">
 <meta name="theme-color" content="#ffd84a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js" defer></script>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--sub:light-dark(#4a5560,#a8b3bd);--line:light-dark(#e3e7eb,#26303a);--panel:light-dark(#f4f6f8,#18202a);--yel:#ffd84a;--yelink:#101418;--slate:light-dark(#3b4a58,#9fb2c4);--red:light-dark(#b42318,#ff8a80)}
@@ -129,7 +128,7 @@ label textarea{min-height:70px;resize:vertical}
     <div>
       <h3>データの保存場所</h3>
       <p>この端末のこのブラウザの中だけに保存しています。インターネット上には送りません。ブラウザの履歴やサイトデータを消すと名刺も消えるので、ときどきバックアップを保存してください。</p>
-      <p class="note">文字の読み取りも端末の中で行います。最初の1回だけ、日本語の読み取りデータ（数MB）をダウンロードします。</p>
+      <p class="note">文字の読み取りも端末の中で行います。最初の1回だけ、読み取りの部品（約30MB）をダウンロードして端末に保存します。Wi-Fiでの初回利用がおすすめです。</p>
     </div>
   </section>
 </main>
@@ -292,7 +291,7 @@ function showDetail(id){
 }
 $('#list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)showDetail(r.dataset.id)});
 
-/* ---------- 撮影と読み取り（Tesseract.jsで端末内OCR） ---------- */
+/* ---------- 撮影と読み取り（PaddleOCRを端末内で実行） ---------- */
 // 名刺の画像を読み取り向けに整える（ブラウザでもnodeでも動く純粋関数）
 // g: Uint8Array(グレー), w,h
 const PRE=(()=>{
@@ -396,6 +395,49 @@ function mergeLines(a,b){
   return out.filter(l=>(l.c||0)>=35||String(l.text).replace(/\s/g,'').length>=6).sort((p,q)=>p.b.y0-q.b.y0||p.b.x0-q.b.x0);
 }
 PRE.mergeLines=mergeLines;
+// PaddleOCRの結果を行にまとめ、読み違えやすい字を直す
+const POCR=(()=>{
+const CJ={'课':'課','带':'帯','话':'話','电':'電','务':'務','业':'業','长':'長','组':'組','发':'発','计':'計','设':'設','术':'術','营':'営','东':'東','车':'車','门':'門','间':'間','关':'関','广':'広','经':'経','总':'総','责':'責','员':'員','际':'際','记':'記','机':'機','构':'構','开':'開','动':'動','气':'気','铁':'鉄','钢':'鋼','县':'県','丰':'豊','网':'網','邮':'郵','编':'編','层':'層','场':'場','处':'処','报':'報','运':'運','输':'輸','贸':'貿','图':'図','圆':'円','书':'書','卖':'売','实':'実','验':'験','质':'質','资':'資','财':'財','银':'銀','价':'価','优':'優','达':'達','进':'進','连':'連','选':'選','仪':'儀','荣':'栄','宫':'宮','岛':'島','泽':'沢','滨':'浜','桥':'橋','冈':'岡','汤':'湯','厅':'庁','馆':'館','码':'碼','规':'規','划':'画','画':'画','纳':'納','税':'税','园':'園','叶':'葉','条':'条','乐':'楽','学':'学','医':'医','药':'薬','齿':'歯','绍':'紹','对':'対','应':'応','务':'務','证':'証','样':'様','门':'門','时':'時','产':'産','节':'節','号':'号','红':'紅','绿':'緑','蓝':'藍','线':'線','设':'設','备':'備','习':'習','专':'専','属':'属','务':'務','创':'創','惠':'恵','爱':'愛','龙':'竜','农':'農','协':'協','会':'会','区':'区','们':'們'};
+function norm(s){
+  s=String(s||'');
+  s=s.replace(/[㐀-鿿]/g,c=>CJ[c]||c);
+  // 郵便番号マークの読み違い（干・亍・T・丁など）
+  s=s.replace(/^\s*[干亍于丁TＴ〒]\s*(?=\d{3}\s*[-‐ー−—–·・.]?\s*\d{4})/,'〒');
+  s=s.replace(/(〒\d{3})[·・.\s]+(?=\d{4})/,'$1-');
+  s=s.replace(/代表取.{1,2}役/,'代表取締役').replace(/取締[^\s役]?役/,'取締役');
+  // 数字の間の・や長音を-に
+  s=s.replace(/(?<=\d)[·・ー—–−‐](?=\d)/g,'-');
+  // 数字の前のラベルとの区切り
+  s=s.replace(/(TEL|FAX|Tel|Fax|tel|fax|携帯|Mobile|MOBILE|Mob)\s*[:：.]?\s*(?=\+?\d)/g,(m,a)=>a+' ');
+  return s;
+}
+// res: [{text,box:{points},confidence}]  →  [{text,h}]
+function toLines(res){
+  const it=res.filter(r=>r&&r.text&&r.text.trim()&&(r.confidence==null||r.confidence>=.35)).map(r=>{
+    const b=r.box||{};const p=b.points&&b.points.length>=4?b.points:[{x:b.x,y:b.y},{x:b.x+b.width,y:b.y},{x:b.x+b.width,y:b.y+b.height},{x:b.x,y:b.y+b.height}];
+    const [a,q,c,d]=p;return {t:r.text.trim(),ang:Math.atan2(q.y-a.y,q.x-a.x),h:Math.max(1,(Math.hypot(d.x-a.x,d.y-a.y)+Math.hypot(c.x-q.x,c.y-q.y))/2),
+      cx:(a.x+q.x+c.x+d.x)/4,cy:(a.y+q.y+c.y+d.y)/4,len:Math.hypot(q.x-a.x,q.y-a.y),conf:r.confidence||1}});
+  if(!it.length)return [];
+  // 長い行の傾きの中央値で全体を回して考える
+  const angs=it.filter(x=>x.len>x.h*2).map(x=>x.ang).sort((a,b)=>a-b);
+  const A=angs.length?angs[angs.length>>1]:0,cs=Math.cos(A),sn=Math.sin(A);
+  for(const x of it){x.u=x.cx*cs+x.cy*sn;x.v=-x.cx*sn+x.cy*cs}
+  it.sort((a,b)=>a.v-b.v);
+  const rows=[];
+  for(const x of it){
+    let best=null;
+    for(const r of rows){const ref=r.items[0];const hr=Math.max(x.h,ref.h)/Math.min(x.h,ref.h);
+      if(Math.abs(x.v-r.v)<Math.min(x.h,ref.h)*.5&&hr<1.25&&!best)best=r}
+    if(best){best.items.push(x);best.v=best.items.reduce((s,y)=>s+y.v,0)/best.items.length}else rows.push({v:x.v,items:[x]});
+  }
+  rows.sort((a,b)=>a.v-b.v);
+  return rows.map(r=>{r.items.sort((a,b)=>a.u-b.u);
+    let s='';for(const y of r.items){s+=(s?' ':'')+y.t}
+    return {text:norm(s),h:Math.max(...r.items.map(y=>y.h)),conf:Math.min(...r.items.map(y=>y.conf))}});
+}
+return {norm,toLines};
+})();
+
 
 // 名刺のOCR結果（行の配列）から項目を推定する。lines: [{text, h}]  h=文字の高さ(px)
 function parseCard(lines){
@@ -408,7 +450,11 @@ function parseCard(lines){
   const fix0=s=>s.replace(/(?<=\d)[oO]|[oO](?=\d)/g,'0').replace(/(?<=\d)[lI|](?=\d)/g,'1').replace(/(^|\s)[TＴ]\s?(?=\d{3}-\d{4})/,'$1〒');
   // メール・URLの行は「. 」「, 」などの余計な空白を詰める
   const fix=s=>{s=fix0(s);if(/@|https?:|www|\.(co|ne|or|com|jp)\b/i.test(s))s=s.replace(/([A-Za-z0-9_-])\s*[.,]\s*(?=[A-Za-z0-9])/g,'$1.').replace(/\s*@\s*/g,'@').replace(/:\s*\/\s*\//g,'://');return s};
-  const L=lines.map((l,i)=>({i,raw:fix(tidy(l.text)),h:l.h||0})).filter(l=>l.raw);
+  const L0=lines.map(l=>({raw:fix(tidy(l.text)),h:l.h||0})).filter(l=>l.raw);
+  // 「海野 花子 Hanako Umino」のように氏名とローマ字が1行になった時は分ける
+  const L=[];for(const l of L0){const m=l.raw.match(/^([一-鿿々ぁ-ヿ]{1,5}\s?[一-鿿々ぁ-ヿ]{1,5})\s+([A-Za-z][A-Za-z.\-]+\s+[A-Za-z][A-Za-z.\-]+)$/);
+    if(m){L.push({raw:m[1],h:l.h});L.push({raw:m[2],h:l.h*.7})}else L.push(l)}
+  L.forEach((l,i)=>l.i=i);
   const telRe=/(\+?81[-\s]?)?\(?0\d{1,4}\)?[-\s.]?\d{1,4}[-\s.]?\d{3,4}/g;
   const fmtTel=s=>s.replace(/\s+/g,'').replace(/[.]/g,'-').replace(/^\+?81-?/,'0').replace(/^00/,'0');
   for(const l of L){
@@ -433,31 +479,39 @@ function parseCard(lines){
   // 「E-mail」の行なのに@が読めなかった時は、そのまま入れておく（1文字直せば済むように）
   if(!out.email)for(const l of L){const m=l.raw.match(/^(e-?mail|mail|メール)\s*[:：]?\s*(\S+\.\S+)$/i);if(m){out.email=m[2];used.add(l.i);break}}
   // 住所（郵便番号の行、または都道府県・市区町村を含む行）
+  let addrEnd=-1;
   for(const l of L){
     const t=l.raw;
     if(/(東京都|北海道|大阪府|京都府|..県|..?.?市|..?区|..?町\d|丁目|番地)/.test(t)&&!/tel|fax|携帯|@/i.test(t)&&/\d|丁目|番地/.test(t)){
       let a=t.replace(/〒\s?\d{3}-?\d{4}\d?|^\d{3}-\d{4}/,'').replace(/([^\x00-\x7f])\s+(?=[\d])|(\d)\s+(?=[^\x00-\x7f])/g,'$1$2').trim();
-      if(a.length>=5){out.address=out.address?out.address+' '+a:a;used.add(l.i);if(out.address.length>15)break}
+      if(a.length>=5){out.address=out.address?out.address+' '+a:a;used.add(l.i);if(out.address.length>15){addrEnd=l.i;break}}
     }
   }
+  // 住所の次の行がビル名・階数などなら続けてつなぐ
+  if(addrEnd<0&&out.address){for(const l of L)if(used.has(l.i)&&out.address.includes(l.raw.slice(-4)))addrEnd=l.i}
+  for(let j=addrEnd+1;addrEnd>=0&&j<L.length&&j<=addrEnd+2;j++){const t=L[j].raw;
+    if(used.has(j)||/tel|fax|携帯|mobile|mail|@|http|www|株式会社|有限会社/i.test(t))break;
+    if(/(ビル|タワー|センター|階|号館?|番地?|[0-9０-９]+F|F[0-9]+|丁目|マンション|ハイツ|棟)/.test(t)&&t.length<=30){out.address+=' '+t.replace(/\s+/g,'');used.add(j)}else break}
   const companyRe=/(株式会社|有限会社|合同会社|合資会社|㈱|㈲|\(株\)|\(有\)|co\.,?\s?ltd|inc\.?|corporation|工業|製作所|建設|商事|興商|産業|工務店|電設|技研|組$)/i;
   const titleRe=/(代表取締役|取締役|社長|副社長|会長|専務|常務|執行役員|本部長|部長|次長|課長|係長|主任|主査|所長|工場長|室長|店長|班長|マネージャー|リーダー|担当|営業|技師|director|manager|president|ceo|engineer)/i;
   const deptRe=/(本部|事業部|部|課|室|グループ|チーム|センター|工場|営業所|支店|事務所|係)$|(本部|事業部|部|課|室|センター|工場|営業所|支店)\s/;
   const free=()=>L.filter(l=>!used.has(l.i));
   for(const l of free()){ if(!out.company&&companyRe.test(l.raw)){out.company=l.raw;used.add(l.i)} }
-  for(const l of free()){
+  const strongTitle=/(代表取締役|取締役|社長|副社長|会長|専務|常務|執行役員|本部長|部長|次長|課長|係長|主任|主査|所長|工場長|室長|店長|班長|director|manager|president|ceo)/i;
+  const titleLines=[...free().filter(l=>strongTitle.test(l.raw)),...free().filter(l=>!strongTitle.test(l.raw))];
+  for(const l of titleLines){
+    if(used.has(l.i))continue;
     const t=l.raw;
-    const tm=t.match(titleRe);
+    const tm=t.match(strongTitle)||t.match(titleRe);
     if(tm&&t.length<=24){
       // 「製造部 課長」のように部署と役職が同じ行の場合
       const idx=t.indexOf(tm[0]);
       const pre=t.slice(0,idx).trim();
-      if(pre&&deptRe.test(pre+' ')&&!out.dept){out.dept=pre;out.title=out.title||t.slice(idx).trim()}
-      else if(!out.title)out.title=t;
-      used.add(l.i);
+      if(pre&&deptRe.test(pre+' ')&&!out.dept){out.dept=pre;out.title=out.title||t.slice(idx).trim();used.add(l.i)}
+      else if(!out.title){out.title=t;used.add(l.i)}
     }
   }
-  for(const l of free()){ if(!out.dept&&deptRe.test(l.raw+' ')&&l.raw.length<=30){out.dept=l.raw;used.add(l.i)} }
+  for(const l of free()){ if(!out.dept&&(deptRe.test(l.raw+' ')||/(本部|事業部|営業部|営業所|支店|支社)/.test(l.raw))&&l.raw.length<=30){out.dept=l.raw;used.add(l.i)} }
   // 氏名：残りの行のうち、文字が一番大きい日本語の短い行
   const cand=free().filter(l=>{const c=l.raw.replace(/\s/g,'');return /^[一-鿿々ぁ-ヿ]{2,8}$/.test(c)});
   cand.sort((a,b)=>b.h-a.h);
@@ -485,25 +539,46 @@ function grayCanvas(p){
   for(let i=0,j=0;i<p.g.length;i++,j+=4){d.data[j]=d.data[j+1]=d.data[j+2]=p.g[i];d.data[j+3]=255}
   x.putImageData(d,0,0);return cv;
 }
-let worker=null,workerP=null,progCb=null;
-function getWorker(){
-  if(worker)return Promise.resolve(worker);
-  if(workerP)return workerP;
-  if(!window.Tesseract)return Promise.reject(new Error('noTesseract'));
-  workerP=Tesseract.createWorker('jpn+eng',1,{logger:m=>{if(progCb)progCb(m)}}).then(w=>{worker=w;return w}).catch(e=>{workerP=null;throw e});
-  return workerP;
+// 文字の読み取りは PaddleOCR（PP-OCRv5）を端末の中で動かす。部品は初回だけダウンロードして端末に保存
+const CDN='https://cdn.jsdelivr.net/npm/',ORTV='onnxruntime-web@1.22.0/dist/',MD=CDN+'pdfmarkdown-ppocrv5-models@1.0.0/';
+const PARTS=[['wasm',CDN+ORTV+'ort-wasm-simd-threaded.wasm',11.2],['det',MD+'detection/PP-OCRv5_mobile_det_infer.ort',4.9],['rec',MD+'recognition/PP-OCRv5_mobile_rec_infer.onnx',16.6],['dict',MD+'recognition/ppocrv5_dict.txt',.1]];
+const CACHE='meishi-ocr-v1';
+function loadScript(u){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=u;s.onload=res;s.onerror=()=>rej(new Error('net'));document.head.appendChild(s)})}
+async function fetchPart(url,onBytes){
+  let c=null;try{c=await caches.open(CACHE);const hit=await c.match(url);if(hit){const b=await hit.arrayBuffer();onBytes(b.byteLength,true);return b}}catch(e){c=null}
+  const r=await fetch(url,{mode:'cors'});if(!r.ok)throw new Error('net');
+  let buf;
+  if(r.body&&r.body.getReader){const rd=r.body.getReader(),ch=[];let n=0;for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;onBytes(n,false)}
+    const u=new Uint8Array(n);let o=0;for(const v of ch){u.set(v,o);o+=v.length}buf=u.buffer}
+  else{buf=await r.arrayBuffer();onBytes(buf.byteLength,false)}
+  try{if(c)await c.put(url,new Response(buf.slice(0),{headers:{'Content-Type':'application/octet-stream'}}))}catch(e){}
+  return buf;
 }
-// 2回（行のまとまり重視／ばらばらの文字重視）読んで、良い方の行を合わせる
-async function ocrLines(cv,onStep){
-  const w=await getWorker();const res=[];
-  for(const [n,psm] of [[1,'6'],[2,'11']]){
-    onStep&&onStep(n);
-    await w.setParameters({tessedit_pageseg_mode:psm});
-    const r=await w.recognize(cv,{},{blocks:true,text:true});const L=[];
-    for(const b of r.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[])L.push({text:l.text,h:l.bbox.y1-l.bbox.y0,c:l.confidence,b:l.bbox});
-    res.push(L);
-  }
-  return PRE.mergeLines(res[0],res[1]);
+let engP=null,engProg=null;
+function getEngine(){
+  if(engP)return engP;
+  engP=(async()=>{
+    if(!window.ort)await loadScript(CDN+ORTV+'ort.wasm.min.js');
+    const mod=await import(CDN+'paddleocr@1.2.1/dist/index.mjs');
+    const total=PARTS.reduce((s,p)=>s+p[2],0),got={};let cached=true;
+    const report=()=>{if(engProg)engProg(Math.min(99,Math.round(Object.values(got).reduce((s,v)=>s+v,0)/1e6/total*100)),cached)};
+    const bufs={};
+    await Promise.all(PARTS.map(async([k,u])=>{bufs[k]=await fetchPart(u,(n,hit)=>{got[k]=n;if(!hit)cached=false;report()})}));
+    ort.env.wasm.wasmBinary=bufs.wasm;ort.env.wasm.wasmPaths=CDN+ORTV;ort.env.wasm.numThreads=1;
+    const dict=new TextDecoder().decode(bufs.dict).split('\n').filter((x,i)=>!(i===1&&x===''));
+    return await mod.PaddleOcrService.createInstance({ort,modelPreset:'PP-OCRv5_mobile',detection:{modelBuffer:bufs.det},recognition:{modelBuffer:bufs.rec,charactersDictionary:dict}});
+  })().catch(e=>{engP=null;throw e});
+  return engP;
+}
+// 名刺の部分を切り出して（小さい時は拡大して）読み取る
+async function ocrLines(src,r){
+  const k=Math.min(3,1600/Math.max(r.w,r.h)),cv=document.createElement('canvas');
+  cv.width=Math.max(1,Math.round(r.w*k));cv.height=Math.max(1,Math.round(r.h*k));
+  const x=cv.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(src,r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
+  const d=x.getImageData(0,0,cv.width,cv.height);
+  const eng=await getEngine();
+  const res=await eng.recognize({width:cv.width,height:cv.height,data:new Uint8Array(d.data.buffer)},{detection:{maxSideLength:960}});
+  return POCR.toLines(res);
 }
 const cleanLine=t=>String(t||'').normalize('NFKC').replace(/\s+/g,' ').replace(/([　-鿿＀-￯])\s+(?=[　-鿿＀-￯])/g,'$1').trim();
 
@@ -565,21 +640,19 @@ function bindTools(st){
 async function runOcr(st,overwrite){
   const box=$('#ocrbox');if(!box)return;
   st.base.img=thumbOf(st.src,st.rect);const im=$('#sheet img.big');if(im)im.src=st.base.img;
-  box.innerHTML='<div class="prog" id="prog"><span class="spin"></span><span id="progt">写真を整えています…</span></div>';
+  box.innerHTML='<div class="prog" id="prog"><span class="spin"></span><span id="progt">読み取りの準備をしています…</span></div>';
   const tick=t=>{const e=$('#progt');if(e)e.textContent=t};
+  engProg=(pc,cached)=>tick(cached?'読み取りの準備をしています… '+pc+'%':'読み取りの部品をダウンロード中… '+pc+'%（初回だけ約30MB。次回からは不要です）');
   await new Promise(r=>setTimeout(r,30));
   try{
-    const p=PRE.prepare(st.g,st.src.width,st.src.height,st.rect);
-    let step=1;
-    progCb=m=>{const pc=Math.round((m.progress||0)*100);
-      tick(/recogniz/.test(m.status||'')?'文字を読み取っています（'+step+'/2）… '+pc+'%':'読み取りデータを準備中… '+pc+'%（初回のみ時間がかかります）')};
-    const lines=await ocrLines(grayCanvas(p),n=>{step=n});
+    const lines=await ocrLines(st.src,st.rect).finally(()=>{engProg=null});
     if(!$('#f'))return;
     setFields(parseCard(lines),overwrite);
-    showLines(lines,'読み取りました。違うところを直してから「保存する」を押してください。うまく読めない時は、下の「範囲を直して読み直す」か「iPhoneの文字認識から貼り付ける」を使ってください。');
+    showLines(lines,lines.length?'読み取りました。違うところを直してから「保存する」を押してください。':'文字が見つかりませんでした。名刺が大きく写るように撮り直すか、下の「読み取る範囲を直して読み直す」を使ってください。');
   }catch(e){
+    console.error(e);
     if(!$('#ocrbox'))return;
-    $('#ocrbox').innerHTML='<p class="note err">'+(e&&e.message==='noTesseract'?'読み取りの部品を読み込めませんでした。インターネットにつながっているか確認してください。手で入力もできます。':'読み取りに失敗しました。手で入力するか、iPhoneの文字認識から貼り付けてください。')+'</p>';
+    $('#ocrbox').innerHTML='<p class="note err">'+(e&&e.message==='net'?'読み取りの部品をダウンロードできませんでした。インターネットにつながっているか確認して、もう一度撮ってください。手で入力もできます。':'読み取りに失敗しました（'+esc(String(e&&e.message||e).slice(0,80))+'）。手で入力するか、iPhoneの文字認識から貼り付けてください。')+'</p>';
   }
 }
 async function onFile(file){
@@ -593,7 +666,7 @@ async function onFile(file){
   bindForm(st.base);bindTools(st);
   runOcr(st,false);
 }
-$('#shoot').onclick=()=>{$('#file').value='';$('#file').click()};
+$('#shoot').onclick=()=>{getEngine().catch(()=>{});$('#file').value='';$('#file').click()};
 $('#file').onchange=e=>onFile(e.target.files[0]);
 $('#manual').onclick=()=>{const b={id:newId(),img:''};open(formHtml(b,'名刺を手入力',null,toolsHtml(false)));bindForm(b);bindTools(null);const d=$('#pasted');if(d)d.open=true};
 document.addEventListener('dragover',e=>e.preventDefault());
@@ -647,8 +720,8 @@ $('#rsfile').onchange=async e=>{
 /* ---------- 起動 ---------- */
 render();
 loadAll();
-// 読み取りの部品は、最初の撮影を待たずに裏で準備しておく
-window.addEventListener('load',()=>{setTimeout(()=>{getWorker().catch(()=>{})},1500)});
+// 一度ダウンロード済みなら、読み取りの部品を裏で準備しておく
+window.addEventListener('load',()=>{setTimeout(()=>{try{caches.has(CACHE).then(h=>{if(h)getEngine().catch(()=>{})})}catch(e){}},1500)});
 }
 </script>
 </body>
