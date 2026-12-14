@@ -89,7 +89,7 @@ label textarea{min-height:70px;resize:vertical}
 .tools p{margin:0 0 10px;color:var(--sub);font-size:14px}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:30;font-size:14px;max-width:90vw}
 .toast[hidden]{display:none}
-.raw{margin-top:10px}.raw summary{cursor:pointer;color:var(--sub);font-size:14px;min-height:36px}.raw textarea{width:100%;min-height:140px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel)}
+.raw{margin-top:10px}.lines{display:flex;flex-direction:column;gap:6px;margin-top:6px}.ln{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}.ln span{flex:1;font-size:15px;word-break:break-all}.ln select{font-size:14px;min-height:36px;max-width:42%;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.cropcv{width:100%;height:auto;touch-action:none;border-radius:10px;margin:6px 0;display:block}#pastet{width:100%;min-height:120px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px}.raw summary{cursor:pointer;color:var(--sub);font-size:14px;min-height:36px}.raw textarea{width:100%;min-height:140px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel)}
 </style>
 </head>
 <body>
@@ -137,7 +137,7 @@ label textarea{min-height:70px;resize:vertical}
 
 <div class="fab">
   <button class="btn yel" id="shoot"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>名刺を撮る</button>
-  <button class="btn ghost" id="manual" style="min-height:58px">手入力</button>
+  <button class="btn ghost" id="manual" style="min-height:58px">手入力・貼り付け</button>
 </div>
 <input id="file" type="file" accept="image/*" capture="environment" hidden>
 
@@ -293,6 +293,110 @@ function showDetail(id){
 $('#list').addEventListener('click',e=>{const r=e.target.closest('.row');if(r)showDetail(r.dataset.id)});
 
 /* ---------- 撮影と読み取り（Tesseract.jsで端末内OCR） ---------- */
+// 名刺の画像を読み取り向けに整える（ブラウザでもnodeでも動く純粋関数）
+// g: Uint8Array(グレー), w,h
+const PRE=(()=>{
+function gray(rgba,w,h){const g=new Uint8Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(rgba[j]*77+rgba[j+1]*150+rgba[j+2]*29)>>8;return g}
+function scale(g,w,h,nw,nh){ // 面積平均（縮小）/最近傍以上の双線形（拡大）
+  const o=new Uint8Array(nw*nh),sx=w/nw,sy=h/nh;
+  if(sx>=1&&sy>=1){
+    for(let y=0;y<nh;y++){const y0=Math.floor(y*sy),y1=Math.max(y0+1,Math.floor((y+1)*sy));
+      for(let x=0;x<nw;x++){const x0=Math.floor(x*sx),x1=Math.max(x0+1,Math.floor((x+1)*sx));let s=0,n=0;
+        for(let yy=y0;yy<y1&&yy<h;yy++)for(let xx=x0;xx<x1&&xx<w;xx++){s+=g[yy*w+xx];n++}o[y*nw+x]=n?s/n:255}}
+  }else{
+    for(let y=0;y<nh;y++){const fy=Math.min(h-1,Math.max(0,(y+.5)*sy-.5)),y0=Math.floor(fy),y1=Math.min(h-1,y0+1),dy=fy-y0;
+      for(let x=0;x<nw;x++){const fx=Math.min(w-1,Math.max(0,(x+.5)*sx-.5)),x0=Math.floor(fx),x1=Math.min(w-1,x0+1),dx=fx-x0;
+        o[y*nw+x]=(g[y0*w+x0]*(1-dx)+g[y0*w+x1]*dx)*(1-dy)+(g[y1*w+x0]*(1-dx)+g[y1*w+x1]*dx)*dy}}
+  }
+  return o;
+}
+function otsu(g){const hst=new Float64Array(256);for(const v of g)hst[v]++;const n=g.length;let sum=0;for(let i=0;i<256;i++)sum+=i*hst[i];
+  let sb=0,wb=0,best=0,th=128;for(let t=0;t<256;t++){wb+=hst[t];if(!wb)continue;const wf=n-wb;if(!wf)break;sb+=t*hst[t];
+    const mb=sb/wb,mf=(sum-sb)/wf,v=wb*wf*(mb-mf)*(mb-mf);if(v>best){best=v;th=t}}return th}
+// 名刺（背景より明るい大きな四角）の範囲を探す。見つからなければnull
+function findCard(g,w,h){
+  const k=Math.min(1,400/Math.max(w,h)),sw=Math.max(1,Math.round(w*k)),sh=Math.max(1,Math.round(h*k));
+  const s=scale(g,w,h,sw,sh),th=otsu(s);
+  const m=new Uint8Array(sw*sh);for(let i=0;i<m.length;i++)m[i]=s[i]>th?1:0;
+  // 一番大きいかたまり
+  const lab=new Int32Array(sw*sh);let best=null,id=0;const st=[];
+  for(let i=0;i<m.length;i++){if(!m[i]||lab[i])continue;id++;let n=0,x0=sw,y0=sh,x1=0,y1=0;st.push(i);lab[i]=id;
+    while(st.length){const p=st.pop(),x=p%sw,y=(p/sw)|0;n++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(const q of [p-1,p+1,p-sw,p+sw]){if(q<0||q>=m.length||(q===p-1&&x===0)||(q===p+1&&x===sw-1))continue;if(m[q]&&!lab[q]){lab[q]=id;st.push(q)}}}
+    if(!best||n>best.n)best={n,x0,y0,x1,y1}}
+  if(!best)return null;
+  const bw=best.x1-best.x0+1,bh=best.y1-best.y0+1,area=bw*bh/(sw*sh);
+  if(area<.12||area>.97||best.n/(bw*bh)<.45)return null; // 背景と区別できない・全面が名刺
+  const mx=Math.round(bw*.02),my=Math.round(bh*.02);
+  const r={x:Math.max(0,best.x0-mx)/k,y:Math.max(0,best.y0-my)/k,x1:Math.min(sw,best.x1+1+mx)/k,y1:Math.min(sh,best.y1+1+my)/k};
+  return {x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.x1-r.x),h:Math.round(r.y1-r.y)};
+}
+function crop(g,w,h,r){const o=new Uint8Array(r.w*r.h);for(let y=0;y<r.h;y++)o.set(g.subarray((r.y+y)*w+r.x,(r.y+y)*w+r.x+r.w),y*r.w);return o}
+// 明るさのむら（影）を取る：局所的な紙の明るさで割る
+function flatten(g,w,h){
+  const B=Math.max(8,Math.round(Math.max(w,h)/40)),bw=Math.ceil(w/B),bh=Math.ceil(h/B),bg=new Float32Array(bw*bh);
+  for(let by=0;by<bh;by++)for(let bx=0;bx<bw;bx++){const vs=[];
+    for(let y=by*B;y<Math.min(h,(by+1)*B);y+=2)for(let x=bx*B;x<Math.min(w,(bx+1)*B);x+=2)vs.push(g[y*w+x]);
+    vs.sort((a,b)=>a-b);bg[by*bw+bx]=vs[Math.floor(vs.length*.9)]||255}
+  // 3x3で平滑化（文字の多いブロックの影響を減らすため最大寄り）
+  const b2=new Float32Array(bw*bh);
+  for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){let s=0,n=0,mxv=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=bh||xx>=bw)continue;const v=bg[yy*bw+xx];s+=v;n++;if(v>mxv)mxv=v}b2[y*bw+x]=(s/n+mxv)/2}
+  const o=new Uint8Array(w*h);
+  for(let y=0;y<h;y++){const fy=Math.min(bh-1,Math.max(0,y/B-.5)),y0=Math.floor(fy),y1=Math.min(bh-1,y0+1),dy=fy-y0;
+    for(let x=0;x<w;x++){const fx=Math.min(bw-1,Math.max(0,x/B-.5)),x0=Math.floor(fx),x1=Math.min(bw-1,x0+1),dx=fx-x0;
+      const b=(b2[y0*bw+x0]*(1-dx)+b2[y0*bw+x1]*dx)*(1-dy)+(b2[y1*bw+x0]*(1-dx)+b2[y1*bw+x1]*dx)*dy;
+      let v=g[y*w+x]*255/Math.max(30,b);
+      v=(v-70)*255/(245-70); // 文字を濃く、紙を白く
+      o[y*w+x]=v<0?0:v>255?255:v}}
+  return o;
+}
+// 傾きを推定（度）。文字の行がまっすぐになる角度
+function skew(g,w,h){
+  const k=Math.min(1,700/Math.max(w,h)),sw=Math.round(w*k),sh=Math.round(h*k),s=scale(g,w,h,sw,sh);
+  const pts=[];for(let y=0;y<sh;y++)for(let x=0;x<sw;x++)if(s[y*sw+x]<128)pts.push(x,y);
+  if(pts.length<50)return 0;
+  const score=a=>{const r=a*Math.PI/180,c=Math.cos(r),sn=Math.sin(r),N=sh+sw,hst=new Float64Array(N*2);
+    for(let i=0;i<pts.length;i+=2){const yy=Math.round(-pts[i]*sn+pts[i+1]*c)+N;hst[yy]++}let v=0;for(const q of hst)v+=q*q;return v};
+  let best=0,bs=-1;for(let a=-10;a<=10;a+=.5){const v=score(a);if(v>bs){bs=v;best=a}}
+  for(let a=best-.4;a<=best+.4;a+=.1){const v=score(a);if(v>bs){bs=v;best=a}}
+  return Math.abs(best)<.3?0:best;
+}
+function rotate(g,w,h,deg){ // 背景は白
+  const r=deg*Math.PI/180,c=Math.cos(r),s=Math.sin(r),nw=Math.round(Math.abs(w*c)+Math.abs(h*s)),nh=Math.round(Math.abs(w*s)+Math.abs(h*c));
+  const o=new Uint8Array(nw*nh).fill(255),cx=w/2,cy=h/2,ncx=nw/2,ncy=nh/2;
+  for(let y=0;y<nh;y++)for(let x=0;x<nw;x++){const dx=x-ncx,dy=y-ncy,sx=dx*c-dy*s+cx,sy=dx*s+dy*c+cy;
+    if(sx<0||sy<0||sx>=w-1||sy>=h-1)continue;const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,i=y0*w+x0;
+    o[y*nw+x]=(g[i]*(1-fx)+g[i+1]*fx)*(1-fy)+(g[i+w]*(1-fx)+g[i+w+1]*fx)*fy}
+  return {g:o,w:nw,h:nh};
+}
+// まとめ：写真（グレー）→ 読み取り用グレー。rect=名刺の範囲（nullなら自動）
+function prepare(g,w,h,rect,opt){
+  opt=opt||{};
+  let r=rect||findCard(g,w,h)||{x:0,y:0,w,h};
+  let c=crop(g,w,h,r),cw=r.w,ch=r.h;
+  // 長い辺を約2000pxに
+  const t=(opt.size||2000)/Math.max(cw,ch);
+  if(Math.abs(t-1)>.05){const nw=Math.round(cw*t),nh=Math.round(ch*t);c=scale(c,cw,ch,nw,nh);cw=nw;ch=nh}
+  c=flatten(c,cw,ch);
+  const a=opt.noSkew?0:skew(c,cw,ch);
+  if(a){const q=rotate(c,cw,ch,a);c=q.g;cw=q.w;ch=q.h}
+  return {g:c,w:cw,h:ch,rect:r,angle:a};
+}
+return {gray,scale,otsu,findCard,crop,flatten,skew,rotate,prepare};
+})();
+// 2回の読み取り結果をまとめる。同じ場所の行は確信度の高い方、片方にしかない行は足す
+// 行: {text,h,c(確信度),b:{x0,y0,x1,y1}}
+function mergeLines(a,b){
+  const ov=(p,q)=>{const ix=Math.min(p.x1,q.x1)-Math.max(p.x0,q.x0),iy=Math.min(p.y1,q.y1)-Math.max(p.y0,q.y0);
+    if(ix<=0||iy<=0)return 0;const ar=(r)=>(r.x1-r.x0)*(r.y1-r.y0);return ix*iy/Math.max(ar(p),ar(q))};
+  const out=[];
+  for(const l of a.concat(b)){if(!String(l.text).trim())continue;
+    let j=-1,bo=0;out.forEach((x,k)=>{const o=ov(x.b,l.b);if(o>bo){bo=o;j=k}});
+    if(bo<=.5)out.push(l);else if((l.c||0)>(out[j].c||0))out[j]=l}
+  return out.filter(l=>(l.c||0)>=35||String(l.text).replace(/\s/g,'').length>=6).sort((p,q)=>p.b.y0-q.b.y0||p.b.x0-q.b.x0);
+}
+PRE.mergeLines=mergeLines;
+
 // 名刺のOCR結果（行の配列）から項目を推定する。lines: [{text, h}]  h=文字の高さ(px)
 function parseCard(lines){
   const Z=s=>String(s||'').normalize('NFKC');
@@ -301,7 +405,9 @@ function parseCard(lines){
   // CJKの間に入った余計な空白を詰める
   const tidy=s=>Z(s).replace(/\s+/g,' ').replace(/([　-鿿＀-￯])\s+(?=[　-鿿＀-￯])/g,'$1').trim();
   // 数字の中に紛れた o/O/l/I を直し、〒の読み違い(T)を直す
-  const fix=s=>s.replace(/(?<=\d)[oO]|[oO](?=\d)/g,'0').replace(/(?<=\d)[lI|](?=\d)/g,'1').replace(/(^|\s)[TＴ]\s?(?=\d{3}-\d{4})/,'$1〒');
+  const fix0=s=>s.replace(/(?<=\d)[oO]|[oO](?=\d)/g,'0').replace(/(?<=\d)[lI|](?=\d)/g,'1').replace(/(^|\s)[TＴ]\s?(?=\d{3}-\d{4})/,'$1〒');
+  // メール・URLの行は「. 」「, 」などの余計な空白を詰める
+  const fix=s=>{s=fix0(s);if(/@|https?:|www|\.(co|ne|or|com|jp)\b/i.test(s))s=s.replace(/([A-Za-z0-9_-])\s*[.,]\s*(?=[A-Za-z0-9])/g,'$1.').replace(/\s*@\s*/g,'@').replace(/:\s*\/\s*\//g,'://');return s};
   const L=lines.map((l,i)=>({i,raw:fix(tidy(l.text)),h:l.h||0})).filter(l=>l.raw);
   const telRe=/(\+?81[-\s]?)?\(?0\d{1,4}\)?[-\s.]?\d{1,4}[-\s.]?\d{3,4}/g;
   const fmtTel=s=>s.replace(/\s+/g,'').replace(/[.]/g,'-').replace(/^\+?81-?/,'0').replace(/^00/,'0');
@@ -324,6 +430,8 @@ function parseCard(lines){
       used.add(l.i);
     }
   }
+  // 「E-mail」の行なのに@が読めなかった時は、そのまま入れておく（1文字直せば済むように）
+  if(!out.email)for(const l of L){const m=l.raw.match(/^(e-?mail|mail|メール)\s*[:：]?\s*(\S+\.\S+)$/i);if(m){out.email=m[2];used.add(l.i);break}}
   // 住所（郵便番号の行、または都道府県・市区町村を含む行）
   for(const l of L){
     const t=l.raw;
@@ -360,19 +468,21 @@ function parseCard(lines){
 }
 
 function loadImg(file){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>res({i,u});i.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};i.src=u})}
-function shrink(img,max,q){
-  const s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
-  const cv=document.createElement('canvas');cv.width=Math.round(img.naturalWidth*s);cv.height=Math.round(img.naturalHeight*s);
-  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-  return cv.toDataURL('image/jpeg',q);
+// 写真を長い辺2400pxまでのキャンバスに（iPhoneの向き情報はブラウザが反映）
+function toCanvas(img,max){
+  const s=Math.min(1,max/Math.max(img.naturalWidth||img.width,img.naturalHeight||img.height));
+  const cv=document.createElement('canvas');cv.width=Math.round((img.naturalWidth||img.width)*s);cv.height=Math.round((img.naturalHeight||img.height)*s);
+  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);return cv;
 }
-// 読み取り用：幅1000pxに揃えて白黒・コントラスト強め
-function forOcr(img){
-  const s=1000/Math.max(img.naturalWidth,img.naturalHeight);
-  const cv=document.createElement('canvas');cv.width=Math.round(img.naturalWidth*s);cv.height=Math.round(img.naturalHeight*s);
-  const x=cv.getContext('2d');x.drawImage(img,0,0,cv.width,cv.height);
-  const d=x.getImageData(0,0,cv.width,cv.height),p=d.data;
-  for(let k=0;k<p.length;k+=4){let g=.299*p[k]+.587*p[k+1]+.114*p[k+2];g=Math.max(0,Math.min(255,(g-128)*1.5+140));p[k]=p[k+1]=p[k+2]=g}
+function rot90(src){const cv=document.createElement('canvas');cv.width=src.height;cv.height=src.width;const x=cv.getContext('2d');x.translate(cv.width,0);x.rotate(Math.PI/2);x.drawImage(src,0,0);return cv}
+function thumbOf(src,r){
+  const s=Math.min(1,720/Math.max(r.w,r.h)),cv=document.createElement('canvas');cv.width=Math.round(r.w*s);cv.height=Math.round(r.h*s);
+  cv.getContext('2d').drawImage(src,r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);return cv.toDataURL('image/jpeg',.7);
+}
+function grayOf(cv){return PRE.gray(cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height)}
+function grayCanvas(p){
+  const cv=document.createElement('canvas');cv.width=p.w;cv.height=p.h;const x=cv.getContext('2d'),d=x.createImageData(p.w,p.h);
+  for(let i=0,j=0;i<p.g.length;i++,j+=4){d.data[j]=d.data[j+1]=d.data[j+2]=p.g[i];d.data[j+3]=255}
   x.putImageData(d,0,0);return cv;
 }
 let worker=null,workerP=null,progCb=null;
@@ -380,41 +490,112 @@ function getWorker(){
   if(worker)return Promise.resolve(worker);
   if(workerP)return workerP;
   if(!window.Tesseract)return Promise.reject(new Error('noTesseract'));
-  workerP=Tesseract.createWorker('jpn+eng',1,{logger:m=>{if(progCb)progCb(m)}}).then(async w=>{await w.setParameters({tessedit_pageseg_mode:'11'});worker=w;return w}).catch(e=>{workerP=null;throw e});
+  workerP=Tesseract.createWorker('jpn+eng',1,{logger:m=>{if(progCb)progCb(m)}}).then(w=>{worker=w;return w}).catch(e=>{workerP=null;throw e});
   return workerP;
 }
-async function ocr(cv,onProg){
-  progCb=onProg;
-  const w=await getWorker();
-  const r=await w.recognize(cv,{},{blocks:true,text:true});
-  const lines=[];
-  for(const b of r.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[])lines.push({text:l.text,h:l.bbox.y1-l.bbox.y0});
-  return {fields:parseCard(lines),raw:lines.map(l=>l.text.trim()).filter(Boolean).join('\n')};
+// 2回（行のまとまり重視／ばらばらの文字重視）読んで、良い方の行を合わせる
+async function ocrLines(cv,onStep){
+  const w=await getWorker();const res=[];
+  for(const [n,psm] of [[1,'6'],[2,'11']]){
+    onStep&&onStep(n);
+    await w.setParameters({tessedit_pageseg_mode:psm});
+    const r=await w.recognize(cv,{},{blocks:true,text:true});const L=[];
+    for(const b of r.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[])L.push({text:l.text,h:l.bbox.y1-l.bbox.y0,c:l.confidence,b:l.bbox});
+    res.push(L);
+  }
+  return PRE.mergeLines(res[0],res[1]);
+}
+const cleanLine=t=>String(t||'').normalize('NFKC').replace(/\s+/g,' ').replace(/([　-鿿＀-￯])\s+(?=[　-鿿＀-￯])/g,'$1').trim();
+
+// 登録・修正フォームの下に付ける「読み取りの道具」
+function toolsHtml(hasImg){
+  return '<div id="ocrbox"></div>'+
+   (hasImg?'<details class="raw" id="cropd"><summary>読み取る範囲を直して読み直す</summary><p class="note">四すみの丸を動かして、名刺だけを囲んでください。</p><canvas id="cropcv" class="cropcv"></canvas><div class="acts"><button type="button" class="btn dark" id="reocr">この範囲で読み直す</button><button type="button" class="btn ghost" id="rot">90度回す</button></div></details>':'')+
+   '<details class="raw" id="pasted"><summary>iPhoneの文字認識から貼り付ける（いちばん正確）</summary><p class="note">写真アプリで名刺の写真を開き、右下の文字認識ボタン（四角の中に線のマーク）を押して「すべてをコピー」。ここに貼り付けて下のボタンを押すと、項目に振り分けます。</p><textarea id="pastet" placeholder="ここに貼り付け"></textarea><div class="acts"><button type="button" class="btn dark" id="pasteb">貼り付けた文字から入力する</button></div></details>';
+}
+function setFields(fields,overwrite){const f=$('#f');if(!f)return;for(const [k] of F){const el=f.elements[k];if(el&&fields[k]&&(overwrite||!el.value))el.value=fields[k]}}
+// 読み取った行ごとに「どこに入れるか」を選べる一覧
+function showLines(lines,msg){
+  const box=$('#ocrbox');if(!box)return;
+  const ls=lines.map(l=>cleanLine(l.text)).filter(Boolean);
+  const opts='<option value="">入れる先…</option>'+F.map(([k,l])=>'<option value="'+k+'">'+esc(l)+'</option>').join('');
+  box.innerHTML='<p class="note">'+msg+'</p>'+(ls.length?'<details class="raw" open><summary>読み取った文字（違う項目に入った時は、行ごとに入れる先を選べます）</summary><div class="lines">'+
+    ls.map((t,i)=>'<div class="ln"><span>'+esc(t)+'</span><select data-ln="'+i+'" aria-label="この行を入れる項目">'+opts+'</select></div>').join('')+'</div></details>':'');
+  box.querySelectorAll('select[data-ln]').forEach(sel=>sel.onchange=()=>{
+    const k=sel.value;sel.value='';if(!k)return;const f=$('#f');let v=ls[+sel.dataset.ln];
+    if(['tel','mobile','fax'].includes(k)){const m=v.match(/(\+?81[-\s]?)?\(?0\d{1,4}\)?[-\s.]?\d{1,4}[-\s.]?\d{3,4}/);if(m)v=m[0].replace(/\s+/g,'').replace(/\./g,'-')}
+    else if(k==='name')v=v.replace(/\s/g,'');
+    else if(k==='email'){v=v.replace(/^(e-?mail|mail|メール)\s*[:：]?\s*/i,'').replace(/\s/g,'')}
+    else if(k==='zip'){const m=v.match(/(\d{3})-?(\d{4})/);if(m)v=m[1]+'-'+m[2]}
+    const el=f.elements[k];if(!el)return;
+    el.value=(k==='address'||k==='memo')&&el.value?el.value+' '+v:v;
+    toast('「'+(F.find(x=>x[0]===k)||[,''])[1]+'」に入れました');
+  });
+}
+function bindTools(st){
+  const pb=$('#pasteb');
+  if(pb)pb.onclick=()=>{const t=$('#pastet').value;if(!t.trim()){toast('先に文字を貼り付けてください');return}
+    const lines=t.split(/\r?\n/).map(x=>({text:x,h:0}));setFields(parseCard(lines),true);
+    showLines(lines,'貼り付けた文字から入力しました。違うところを直して「保存する」を押してください。');$('#pasted').open=false;
+    $('#f').scrollIntoView({behavior:'smooth',block:'start'})};
+  if(!st)return;
+  const cv=$('#cropcv');if(!cv)return;
+  const draw=()=>{const s=st.src;cv.width=s.width;cv.height=s.height;const x=cv.getContext('2d');x.drawImage(s,0,0);
+    const r=st.rect;x.fillStyle='rgba(0,0,0,.45)';x.fillRect(0,0,s.width,r.y);x.fillRect(0,r.y+r.h,s.width,s.height-r.y-r.h);x.fillRect(0,r.y,r.x,r.h);x.fillRect(r.x+r.w,r.y,s.width-r.x-r.w,r.h);
+    x.strokeStyle='#ffd400';x.lineWidth=Math.max(3,s.width/250);x.strokeRect(r.x,r.y,r.w,r.h);
+    const R=Math.max(14,s.width/45);x.fillStyle='#ffd400';for(const [px,py] of [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]]){x.beginPath();x.arc(px,py,R,0,7);x.fill()}};
+  st.draw=draw;draw();
+  let drag=null;
+  const pos=e=>{const b=cv.getBoundingClientRect();return [(e.clientX-b.left)*cv.width/b.width,(e.clientY-b.top)*cv.height/b.height,cv.width/b.width]};
+  cv.addEventListener('pointerdown',e=>{const [x,y,k]=pos(e),r=st.rect,near=44*k;
+    const cs=[[r.x,r.y,'tl'],[r.x+r.w,r.y,'tr'],[r.x,r.y+r.h,'bl'],[r.x+r.w,r.y+r.h,'br']];
+    let best=null,bd=near;for(const [cx,cy,n] of cs){const d=Math.hypot(cx-x,cy-y);if(d<bd){bd=d;best=n}}
+    if(!best&&x>r.x&&x<r.x+r.w&&y>r.y&&y<r.y+r.h)best='mv';
+    if(best){drag={n:best,x,y,r:{...r}};cv.setPointerCapture(e.pointerId);e.preventDefault()}});
+  cv.addEventListener('pointermove',e=>{if(!drag)return;const [x,y]=pos(e),dx=x-drag.x,dy=y-drag.y,o=drag.r,W=cv.width,H=cv.height,M=40;
+    let x0=o.x,y0=o.y,x1=o.x+o.w,y1=o.y+o.h;
+    if(drag.n==='mv'){x0+=dx;x1+=dx;y0+=dy;y1+=dy;const sx=Math.min(0,W-x1)+Math.max(0,-x0),sy=Math.min(0,H-y1)+Math.max(0,-y0);x0+=sx;x1+=sx;y0+=sy;y1+=sy}
+    else{if(drag.n[1]==='l')x0=Math.min(x1-M,Math.max(0,o.x+dx));else x1=Math.max(x0+M,Math.min(W,o.x+o.w+dx));
+      if(drag.n[0]==='t')y0=Math.min(y1-M,Math.max(0,o.y+dy));else y1=Math.max(y0+M,Math.min(H,o.y+o.h+dy))}
+    st.rect={x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)};draw();e.preventDefault()});
+  const up=()=>{drag=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  $('#reocr').onclick=()=>{$('#cropd').open=false;runOcr(st,true)};
+  $('#rot').onclick=()=>{st.src=rot90(st.src);st.g=grayOf(st.src);st.rect=PRE.findCard(st.g,st.src.width,st.src.height)||{x:0,y:0,w:st.src.width,h:st.src.height};draw();runOcr(st,true)};
+}
+async function runOcr(st,overwrite){
+  const box=$('#ocrbox');if(!box)return;
+  st.base.img=thumbOf(st.src,st.rect);const im=$('#sheet img.big');if(im)im.src=st.base.img;
+  box.innerHTML='<div class="prog" id="prog"><span class="spin"></span><span id="progt">写真を整えています…</span></div>';
+  const tick=t=>{const e=$('#progt');if(e)e.textContent=t};
+  await new Promise(r=>setTimeout(r,30));
+  try{
+    const p=PRE.prepare(st.g,st.src.width,st.src.height,st.rect);
+    let step=1;
+    progCb=m=>{const pc=Math.round((m.progress||0)*100);
+      tick(/recogniz/.test(m.status||'')?'文字を読み取っています（'+step+'/2）… '+pc+'%':'読み取りデータを準備中… '+pc+'%（初回のみ時間がかかります）')};
+    const lines=await ocrLines(grayCanvas(p),n=>{step=n});
+    if(!$('#f'))return;
+    setFields(parseCard(lines),overwrite);
+    showLines(lines,'読み取りました。違うところを直してから「保存する」を押してください。うまく読めない時は、下の「範囲を直して読み直す」か「iPhoneの文字認識から貼り付ける」を使ってください。');
+  }catch(e){
+    if(!$('#ocrbox'))return;
+    $('#ocrbox').innerHTML='<p class="note err">'+(e&&e.message==='noTesseract'?'読み取りの部品を読み込めませんでした。インターネットにつながっているか確認してください。手で入力もできます。':'読み取りに失敗しました。手で入力するか、iPhoneの文字認識から貼り付けてください。')+'</p>';
+  }
 }
 async function onFile(file){
   if(!file)return;
   let im;try{im=await loadImg(file)}catch(e){toast('この画像は開けませんでした。JPEGかPNGで試してください');return}
-  const thumb=shrink(im.i,720,.62);
-  const base={id:newId(),img:thumb};
-  open(formHtml(base,'名刺を登録',thumb,'<div class="prog" id="prog"><span class="spin"></span><span id="progt">文字を読み取る準備をしています…</span></div>'));
-  bindForm(base);
-  try{
-    const cv=forOcr(im.i);URL.revokeObjectURL(im.u);
-    const r=await ocr(cv,m=>{const t=$('#progt');if(!t)return;
-      const pc=Math.round((m.progress||0)*100);
-      t.textContent=/loading|load/.test(m.status||'')&&!/recogniz/.test(m.status)?'読み取りデータを準備中… '+pc+'%（初回のみ時間がかかります）':/recogniz/.test(m.status||'')?'文字を読み取っています… '+pc+'%':'準備中…'});
-    const f=$('#f');if(!f)return;
-    for(const [k] of F){const el=f.elements[k];if(el&&!el.value&&r.fields[k])el.value=r.fields[k]}
-    const p=$('#prog');
-    if(p)p.outerHTML='<p class="note">読み取りました。自動の読み取りは間違うことがあります。下の読み取った文字も見ながら、直してから「保存する」を押してください。</p><details class="raw"><summary>読み取った文字をすべて見る</summary><textarea readonly>'+esc(r.raw)+'</textarea></details>';
-  }catch(e){
-    const p=$('#prog');if(!p)return;
-    p.outerHTML='<p class="note err">'+(e&&e.message==='noTesseract'?'読み取りの部品を読み込めませんでした。インターネットにつながっているか確認してください。手で入力もできます。':'読み取りに失敗しました。手で入力してください。')+'</p>';
-  }
+  const src=toCanvas(im.i,2400);URL.revokeObjectURL(im.u);
+  const g=grayOf(src);
+  const st={src,g,rect:PRE.findCard(g,src.width,src.height)||{x:0,y:0,w:src.width,h:src.height},base:{id:newId(),img:''}};
+  st.base.img=thumbOf(src,st.rect);
+  open(formHtml(st.base,'名刺を登録',st.base.img,toolsHtml(true)));
+  bindForm(st.base);bindTools(st);
+  runOcr(st,false);
 }
 $('#shoot').onclick=()=>{$('#file').value='';$('#file').click()};
 $('#file').onchange=e=>onFile(e.target.files[0]);
-$('#manual').onclick=()=>{const b={id:newId(),img:''};open(formHtml(b,'名刺を手入力'));bindForm(b)};
+$('#manual').onclick=()=>{const b={id:newId(),img:''};open(formHtml(b,'名刺を手入力',null,toolsHtml(false)));bindForm(b);bindTools(null);const d=$('#pasted');if(d)d.open=true};
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&/^image\//.test(f.type))onFile(f)});
 
