@@ -182,7 +182,7 @@ header{padding-top:calc(22px + env(safe-area-inset-top))}
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const F=[
- ['company','会社名'],['dept','部署'],['title','役職'],['name','氏名'],['kana','よみがな'],
+ ['name','氏名'],['kana','よみがな'],['company','会社名'],['dept','部署'],['title','役職'],
  ['tel','電話'],['mobile','携帯'],['fax','FAX'],['email','メール'],['url','ウェブサイト'],
  ['zip','郵便番号'],['address','住所'],['memo','メモ（会った場所・用件など）']
 ];
@@ -274,8 +274,8 @@ function render(){
     const tel=phoneOf(c);
     h+='<button class="row" data-id="'+esc(c.id)+'">'+
       (c.img?'<img class="thumb" alt="" src="'+esc(c.img)+'">':'<span class="thumb ph">画像なし</span>')+
-      '<span class="rt"><span class="co">'+hl([c.company,c.dept].filter(Boolean).join('　'),q)+'</span>'+
-      '<span class="nm">'+hl(c.name||'（氏名未入力）',q)+(c.title?'<small>'+hl(c.title,q)+'</small>':'')+'</span>'+
+      '<span class="rt"><span class="nm">'+hl(c.name||'（氏名未入力）',q)+'</span>'+
+      '<span class="co">'+hl([c.company,c.dept,c.title].filter(Boolean).join('　'),q)+'</span>'+
       (tel?'<span class="tel">'+hlTel(tel,qd)+'</span>':'')+
       ((c.tags||[]).length?'<span>'+c.tags.map(t=>'<span class="tg'+(t===tagFilter?' on':'')+'">'+esc(t)+'</span>').join('')+'</span>':'')+'</span></button>';
   }
@@ -337,18 +337,21 @@ sheet.addEventListener('click',e=>{
 function showDetail(id){
   const c=cards.get(id);if(!c)return;
   const telRow=(v)=>v?'<div class="telrow"><a href="tel:'+esc(digits(v))+'">'+esc(v)+'</a><button class="mini" data-copy="'+esc(v)+'">コピー</button></div>':'';
-  const rows=[
-    ['会社名',esc(c.company)],['部署',esc(c.dept)],['役職',esc(c.title)],
-    ['電話',telRow(c.tel)],['携帯',telRow(c.mobile)],['FAX',esc(c.fax)],
-    ['メール',c.email?esc(c.email)+' <button class="mini" data-copy="'+esc(c.email)+'">コピー</button>':''],
-    ['ウェブ',/^https:\/\//.test(c.url||'')?'<a href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url)+'</a>':esc(c.url)],
-    ['住所',esc([c.zip?'〒'+c.zip:'',c.address].filter(Boolean).join(' '))],['メモ',esc(c.memo).replace(/\n/g,'<br>')],
+  // 項目の順番は入力画面・CSVと同じ（F の順）
+  const val={
+    company:esc(c.company),dept:esc(c.dept),title:esc(c.title),kana:esc(c.kana),
+    tel:telRow(c.tel),mobile:telRow(c.mobile),fax:esc(c.fax),
+    email:c.email?esc(c.email)+' <button class="mini" data-copy="'+esc(c.email)+'">コピー</button>':'',
+    url:/^https:\/\//.test(c.url||'')?'<a href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url)+'</a>':esc(c.url),
+    zip:esc(c.zip),address:esc(c.address),memo:esc(c.memo).replace(/\n/g,'<br>')
+  };
+  const rows=[...F.filter(([k])=>k!=='name').map(([k,l])=>[k==='memo'?'メモ':l,val[k]]),
     ['タグ',(c.tags||[]).map(t=>'<span class="tg on">'+esc(t)+'</span>').join('')],
     ['登録日',c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'']
   ].filter(r=>r[1]);
-  open('<div class="sh"><h2>'+esc(c.company||'名刺')+'</h2><button class="x" data-close aria-label="閉じる">×</button></div>'+
+  open('<div class="sh"><h2>名刺の内容</h2><button class="x" data-close aria-label="閉じる">×</button></div>'+
     (c.img?'<img class="big" alt="名刺の画像" src="'+esc(c.img)+'">':'')+
-    '<dl class="dl"><dt>氏名</dt><dd class="n">'+esc(c.name||'（未入力）')+(c.kana?'<div class="note">'+esc(c.kana)+'</div>':'')+'</dd>'+
+    '<dl class="dl"><dt>氏名</dt><dd class="n">'+esc(c.name||'（未入力）')+'</dd>'+
     rows.map(r=>'<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>').join('')+'</dl>'+
     '<p class="note">電話番号を押すと発信できます（アプリによっては反応しないので、その時はコピーしてください）。</p>'+
     '<div class="acts"><button class="btn dark" id="edit">修正する</button><button class="btn danger" id="rm">削除</button></div>');
@@ -804,7 +807,7 @@ try{const s=localStorage.getItem('meishi.sort');if(s){const b=document.querySele
 /* ---------- CSV ---------- */
 function table(){
   const a=[...cards.values()].sort((x,y)=>(x.createdAt||0)-(y.createdAt||0));
-  return [['登録日',...F.map(f=>f[1]),'タグ'],...a.map(c=>[c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):'',...F.map(f=>c[f[0]]??''),(c.tags||[]).join('・')])];
+  return [[...F.map(f=>f[1]),'タグ','登録日'],...a.map(c=>[...F.map(f=>c[f[0]]??''),(c.tags||[]).join('・'),c.createdAt?new Date(c.createdAt).toLocaleDateString('ja-JP'):''])];
 }
 function csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';return '﻿'+table().map(r=>r.map(q).join(',')).join('\r\n')}
 function tsv(){return table().map(r=>r.map(v=>String(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n')}
