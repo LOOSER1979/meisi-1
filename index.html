@@ -483,6 +483,199 @@ function prepare(g,w,h,rect,opt){
 }
 return {gray,scale,otsu,findCard,crop,flatten,skew,rotate,prepare};
 })();
+// 名刺の写真から名刺の部分だけを切り出して、まっすぐに直し、反射・かげり・色かぶりを整える（ブラウザでもnodeでも動く）
+const SCAN=(()=>{
+const P=(typeof PRE!=='undefined')?PRE:require('./pre.js');
+function lum(d,i){return (d[i]*77+d[i+1]*150+d[i+2]*29)>>8}
+function polyArea(q){let s=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4];s+=a[0]*b[1]-b[0]*a[1]}return Math.abs(s)/2}
+function order(q){ // tl,tr,br,bl
+  const cx=q.reduce((s,p)=>s+p[0],0)/4,cy=q.reduce((s,p)=>s+p[1],0)/4;
+  const a=q.slice().sort((p,r)=>Math.atan2(p[1]-cy,p[0]-cx)-Math.atan2(r[1]-cy,r[0]-cx)); // 時計回り（画面座標）
+  let k=0;for(let i=1;i<4;i++)if(a[i][0]+a[i][1]<a[k][0]+a[k][1])k=i;
+  return [a[k],a[(k+1)%4],a[(k+2)%4],a[(k+3)%4]];
+}
+// 名刺の四すみを探す。見つからなければnull。g=グレー
+function findQuad(g,w,h){
+  const k=Math.min(1,480/Math.max(w,h)),sw=Math.max(1,Math.round(w*k)),sh=Math.max(1,Math.round(h*k));
+  const s=P.scale(g,w,h,sw,sh),th=P.otsu(s);
+  let best=null;
+  for(const inv of [false,true]){
+    const m=new Uint8Array(sw*sh);for(let i=0;i<m.length;i++)m[i]=(inv?s[i]<th:s[i]>th)?1:0;
+    // 文字などの小さな穴・切れ目をふさぐ（膨張→収縮）
+    const dil=(a,v)=>{const o=new Uint8Array(a.length);for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){let r=v?0:1;
+      for(let dy=-1;dy<=1&&(v?!r:r);dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=sh||xx>=sw)continue;if(v?a[yy*sw+xx]:!a[yy*sw+xx]){r=v?1:0;break}}o[y*sw+x]=r}return o};
+    let mm=dil(dil(m,1),1);mm=dil(dil(mm,0),0);
+    const lab=new Int32Array(sw*sh);let id=0;
+    for(let i0=0;i0<mm.length;i0++){if(!mm[i0]||lab[i0])continue;id++;const pts=[],st=[i0];lab[i0]=id;let n=0,edges=0;
+      while(st.length){const p=st.pop(),x=p%sw,y=(p/sw)|0;n++;
+        let bd=false;for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){const xx=x+dx,yy=y+dy;
+          if(xx<0||yy<0||xx>=sw||yy>=sh){bd=true;continue}const q=yy*sw+xx;if(!mm[q]){bd=true;continue}if(!lab[q]){lab[q]=id;st.push(q)}}
+        if(bd)pts.push(x,y);if(x===0||y===0||x===sw-1||y===sh-1)edges++}
+      if(n<sw*sh*.08)continue;
+      // いろいろな向きで「一番外側の4点」をとり、面積が最大の四角を選ぶ
+      let qb=null,ab=0;
+      for(let t=0;t<90;t+=3){const r=t*Math.PI/180,c=Math.cos(r),sn=Math.sin(r);
+        const ext=[[1,1],[-1,1],[-1,-1],[1,-1]].map(()=>[Infinity,null]);
+        for(let i=0;i<pts.length;i+=2){const x=pts[i],y=pts[i+1],u=x*c+y*sn,v=-x*sn+y*c;
+          const vals=[u+v,-u+v,-u-v,u-v];for(let j=0;j<4;j++)if(-vals[j]<ext[j][0]){ext[j][0]=-vals[j];ext[j][1]=[x,y]}}
+        const q=ext.map(e=>e[1]),a=polyArea(order(q));if(a>ab){ab=a;qb=q}}
+      if(!qb)continue;
+      const q=order(qb),area=polyArea(q)/(sw*sh),fill=n/polyArea(q);
+      const side=i=>Math.hypot(q[i][0]-q[(i+1)%4][0],q[i][1]-q[(i+1)%4][1]),mins=Math.min(side(0),side(1),side(2),side(3));
+      const border=edges/(2*(sw+sh));
+      if(area<.08||area>.96||fill<.8||mins<Math.min(sw,sh)*.12||border>.25)continue;
+      const score=fill-border*2+area*.2;
+      if(!best||score>best.score)best={score,q};
+    }
+  }
+  if(!best)return null;
+  return best.q.map(([x,y])=>[(x+.5)/k,(y+.5)/k]);
+}
+// 輪郭の直線（ハフ変換）から名刺の四辺を探す。反射や背景の模様に強い
+function findQuadLines(g,w,h){
+  const k=Math.min(1,420/Math.max(w,h)),sw=Math.max(1,Math.round(w*k)),sh=Math.max(1,Math.round(h*k));
+  let s=P.scale(g,w,h,sw,sh);
+  const blur=a=>{const o=new Float32Array(a.length);for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){let t=0,c=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=sh||xx>=sw)continue;t+=a[yy*sw+xx];c++}o[y*sw+x]=t/c}return o};
+  const b=blur(blur(s));
+  const mag=new Float32Array(sw*sh);
+  for(let y=1;y<sh-1;y++)for(let x=1;x<sw-1;x++){const i=y*sw+x;
+    const gx=b[i-sw+1]+2*b[i+1]+b[i+sw+1]-b[i-sw-1]-2*b[i-1]-b[i+sw-1],gy=b[i+sw-1]+2*b[i+sw]+b[i+sw+1]-b[i-sw-1]-2*b[i-sw]-b[i-sw+1];
+    mag[i]=Math.hypot(gx,gy)}
+  const sorted=Float32Array.from(mag).sort();const thr=Math.max(24,sorted[Math.floor(sorted.length*.9)]);
+  const NT=180,D=Math.ceil(Math.hypot(sw,sh)),acc=new Float32Array(NT*(2*D+1)),cs=[],sn=[];
+  for(let t=0;t<NT;t++){cs.push(Math.cos(t*Math.PI/NT));sn.push(Math.sin(t*Math.PI/NT))}
+  for(let y=1;y<sh-1;y++)for(let x=1;x<sw-1;x++){const m=mag[y*sw+x];if(m<thr)continue;
+    for(let t=0;t<NT;t++){const r=Math.round(x*cs[t]+y*sn[t])+D;acc[t*(2*D+1)+r]+=1}}
+  // 山を取り出す
+  const lines=[],R=2*D+1,used=new Uint8Array(acc.length);
+  const idx=[];for(let i=0;i<acc.length;i++)if(acc[i]>=Math.min(sw,sh)*.15)idx.push(i);
+  idx.sort((a,c)=>acc[c]-acc[a]);
+  for(const i of idx){if(used[i])continue;const t=Math.floor(i/R),r=i%R-D;
+    lines.push({t,r,v:acc[i]});if(lines.length>=36)break;
+    for(let dt=-5;dt<=5;dt++)for(let dr=-7;dr<=7;dr++){const tt=(t+dt+NT)%NT,rr=(dt+t<0||dt+t>=NT)?-r:r;const j=tt*R+(rr+dr+D);if(j>=0&&j<acc.length)used[j]=1}}
+  const ang=l=>l.t*Math.PI/NT;
+  const inter=(a,c)=>{const t1=ang(a),t2=ang(c),det=Math.cos(t1)*Math.sin(t2)-Math.sin(t1)*Math.cos(t2);if(Math.abs(det)<1e-6)return null;
+    return [(a.r*Math.sin(t2)-c.r*Math.sin(t1))/det,(c.r*Math.cos(t1)-a.r*Math.cos(t2))/det]};
+  const adiff=(a,c)=>{let d=Math.abs(a.t-c.t);return Math.min(d,NT-d)};
+  const pairs=[];
+  for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){const a=lines[i],c=lines[j];if(adiff(a,c)>14)continue;
+    // 2本の間の距離
+    const dist=Math.abs(a.r-(adiff(a,c)===Math.abs(a.t-c.t)?c.r:-c.r));if(dist<Math.min(sw,sh)*.15)continue;pairs.push([a,c])}
+  const sup=(p,q)=>{const L=Math.hypot(q[0]-p[0],q[1]-p[1]),n=Math.max(8,Math.floor(L/2)),nx=-(q[1]-p[1])/L,ny=(q[0]-p[0])/L;let ok=0;
+    for(let i=0;i<=n;i++){const x=p[0]+(q[0]-p[0])*i/n,y=p[1]+(q[1]-p[1])*i/n;let hit=false;
+      for(let o=-2;o<=2&&!hit;o++){const xx=Math.round(x+nx*o),yy=Math.round(y+ny*o);if(xx>0&&yy>0&&xx<sw-1&&yy<sh-1&&mag[yy*sw+xx]>=thr*.7)hit=true}
+      if(hit)ok++}return ok/(n+1)};
+  const sides=q=>{const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;let pos=0,neg=0;
+    for(let k2=0;k2<4;k2++){const p=q[k2],r=q[(k2+1)%4],L=Math.hypot(r[0]-p[0],r[1]-p[1]);let nx=-(r[1]-p[1])/L,ny=(r[0]-p[0])/L;
+      const mx=(p[0]+r[0])/2,my=(p[1]+r[1])/2;if((cx-mx)*nx+(cy-my)*ny<0){nx=-nx;ny=-ny} // 内向き
+      let si=0,so=0,ci=0,co=0;
+      for(let i=2;i<=18;i++){const x=p[0]+(r[0]-p[0])*i/20,y=p[1]+(r[1]-p[1])*i/20;
+        for(const o of [4,6]){const xi=Math.round(x+nx*o),yi=Math.round(y+ny*o),xo=Math.round(x-nx*o),yo=Math.round(y-ny*o);
+          if(xi>=0&&yi>=0&&xi<sw&&yi<sh){si+=s[yi*sw+xi];ci++}if(xo>=0&&yo>=0&&xo<sw&&yo<sh){so+=s[yo*sw+xo];co++}}}
+      if(!ci||!co)return false;const d=si/ci-so/co;if(d>6)pos++;else if(d<-6)neg++;else return false}
+    return pos===4||neg===4};
+  let best=null;
+  for(let i=0;i<pairs.length;i++)for(let j=i+1;j<pairs.length;j++){const [a,c]=pairs[i],[e,f]=pairs[j];
+    const dd=adiff(a,e);if(dd<55)continue;
+    const pts=[inter(a,e),inter(a,f),inter(c,f),inter(c,e)];if(pts.some(p=>!p))continue;
+    const m=.04;if(pts.some(p=>p[0]<-sw*m||p[1]<-sh*m||p[0]>sw*(1+m)||p[1]>sh*(1+m)))continue;
+    const q=order(pts),A=polyArea(q)/(sw*sh);if(A<.08||A>.98)continue;
+    if(touches(q,sw,sh)>=2)continue;
+    // 凸の四角か
+    let conv=true;for(let k2=0;k2<4;k2++){const p0=q[k2],p1=q[(k2+1)%4],p2=q[(k2+2)%4];if((p1[0]-p0[0])*(p2[1]-p1[1])-(p1[1]-p0[1])*(p2[0]-p1[0])<=0){conv=false;break}}
+    if(!conv)continue;
+    const L=k2=>Math.hypot(q[k2][0]-q[(k2+1)%4][0],q[k2][1]-q[(k2+1)%4][1]);
+    const W=(L(0)+L(2))/2,H=(L(1)+L(3))/2,ar=Math.max(W,H)/Math.min(W,H);if(ar>2.6)continue;
+    const ss=[0,1,2,3].map(k2=>sup(q[k2],q[(k2+1)%4]));const mn=Math.min(...ss),mean=(ss[0]+ss[1]+ss[2]+ss[3])/4;
+    if(mn<.5)continue;
+    // 名刺の縦横比（91:55）に近いほど少し有利
+    const arb=1-Math.min(.3,Math.abs(ar-91/55)/3);
+    const score=Math.sqrt(A)*mean*mean*mean*arb;
+    if(best&&score<=best.score)continue;
+    // 四辺とも「内側と外側の明るさの差」が同じ向き（名刺が背景より明るい、または暗い）
+    if(!sides(q))continue;
+    best={score,q,mean,mn,A}}
+  if(!best||best.mean<.62)return null;
+  return best.q.map(([x,y])=>[Math.min(w,Math.max(0,x/k)),Math.min(h,Math.max(0,y/k))]);
+}
+// 写真の端にかかっている四角は、名刺がはみ出している・写真いっぱいとみなして使わない
+function touches(q,w,h){const m=Math.max(w,h)*.015;return q.filter(([x,y])=>x<m||y<m||x>w-m||y>h-m).length}
+function detect(g,w,h){
+  for(const f of [findQuadLines,findQuad]){const q=f(g,w,h);if(q&&touches(q,w,h)<2)return q}
+  return null;
+}
+// 4点→4点の射影変換（出力の長方形→写真の四角）
+function homography(src,dst){
+  const A=[],B=[];for(let i=0;i<4;i++){const [x,y]=src[i],[u,v]=dst[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y]);B.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);B.push(v)}
+  for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;
+    [A[c],A[p]]=[A[p],A[c]];[B[c],B[p]]=[B[p],B[c]];
+    for(let r=0;r<8;r++){if(r===c)continue;const f=A[r][c]/A[c][c];for(let k=c;k<8;k++)A[r][k]-=f*A[c][k];B[r]-=f*B[c]}}
+  return B.map((b,i)=>b/A[i][i]).concat(1);
+}
+// 出力の大きさ（名刺の縦横比 91:55 に近ければそろえる）
+function outSize(q,longSide){
+  const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const W=(d(q[0],q[1])+d(q[3],q[2]))/2,H=(d(q[0],q[3])+d(q[1],q[2]))/2;
+  let r=W/H;const R=91/55;
+  if(r>=1&&Math.abs(r/R-1)<.2)r=R;else if(r<1&&Math.abs((1/r)/R-1)<.2)r=1/R;
+  const L=Math.min(longSide,Math.max(W,H)*1.5);
+  return r>=1?{w:Math.round(L),h:Math.round(L/r)}:{w:Math.round(L*r),h:Math.round(L)};
+}
+function warp(d,w,h,q,ow,oh){
+  const H=homography([[0,0],[ow,0],[ow,oh],[0,oh]],q),o=new Uint8ClampedArray(ow*oh*4);
+  for(let y=0;y<oh;y++)for(let x=0;x<ow;x++){const X=x+.5,Y=y+.5,z=H[6]*X+H[7]*Y+1;
+    let sx=(H[0]*X+H[1]*Y+H[2])/z-.5,sy=(H[3]*X+H[4]*Y+H[5])/z-.5;
+    sx=sx<0?0:sx>w-1.001?w-1.001:sx;sy=sy<0?0:sy>h-1.001?h-1.001:sy;
+    const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,i=(y0*w+x0)*4,j=(y*ow+x)*4;
+    for(let c=0;c<3;c++)o[j+c]=(d[i+c]*(1-fx)+d[i+4+c]*fx)*(1-fy)+(d[i+w*4+c]*(1-fx)+d[i+w*4+4+c]*fx)*fy;
+    o[j+3]=255}
+  return o;
+}
+// 反射・かげり・色かぶりを整える：紙の部分の明るさと色を場所ごとに推定して割る
+function enhance(d,w,h){
+  const n=w*h,L=new Uint8Array(n);for(let i=0;i<n;i++)L[i]=lum(d,i*4);
+  // 紙の色（明るい方の2割の中央値）
+  const hist=new Uint32Array(256);for(const v of L)hist[v]++;
+  let acc=0,p80=255;for(let v=255;v>=0;v--){acc+=hist[v];if(acc>=n*.2){p80=v;break}}
+  let pr=0,pg=0,pb=0,pn=0;for(let i=0;i<n;i++)if(L[i]>=p80){pr+=d[i*4];pg+=d[i*4+1];pb+=d[i*4+2];pn++}
+  const paper=[pr/pn,pg/pn,pb/pn],pl=(paper[0]*77+paper[1]*150+paper[2]*29)/256;
+  const B=Math.max(12,Math.round(Math.max(w,h)/28)),bw=Math.ceil(w/B),bh=Math.ceil(h/B);
+  const bg=new Float32Array(bw*bh*3),ok=new Uint8Array(bw*bh);
+  for(let by=0;by<bh;by++)for(let bx=0;bx<bw;bx++){const vs=[];
+    for(let y=by*B;y<Math.min(h,(by+1)*B);y+=2)for(let x=bx*B;x<Math.min(w,(bx+1)*B);x+=2)vs.push((y*w+x));
+    vs.sort((a,b)=>L[a]-L[b]);const top=vs.slice(Math.floor(vs.length*.8));
+    let r=0,g=0,b=0;for(const i of top){r+=d[i*4];g+=d[i*4+1];b+=d[i*4+2]}r/=top.length;g/=top.length;b/=top.length;
+    const l=(r*77+g*150+b*29)/256,k=(by*bw+bx)*3;bg[k]=r;bg[k+1]=g;bg[k+2]=b;
+    // 紙らしいブロックだけ使う（色の付いた帯や写真の部分は使わない）
+    const cr=r/Math.max(1,l)-paper[0]/pl,cg=g/Math.max(1,l)-paper[1]/pl,cb=b/Math.max(1,l)-paper[2]/pl;
+    ok[by*bw+bx]=(l>pl*.45&&Math.hypot(cr,cg,cb)<.18)?1:0}
+  // 使えないブロックはまわりから埋める
+  const okc=ok.reduce((s,v)=>s+v,0);
+  if(okc<bw*bh*.15){for(let i=0;i<bw*bh;i++){bg[i*3]=paper[0];bg[i*3+1]=paper[1];bg[i*3+2]=paper[2]}}
+  else for(let it=0;it<bw+bh&&ok.includes(0);it++){const nk=ok.slice();
+    for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){const i=y*bw+x;if(ok[i])continue;let r=0,g=0,b=0,c=0;
+      for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=bw||yy>=bh)continue;const j=yy*bw+xx;if(!ok[j])continue;r+=bg[j*3];g+=bg[j*3+1];b+=bg[j*3+2];c++}
+      if(c){bg[i*3]=r/c;bg[i*3+1]=g/c;bg[i*3+2]=b/c;nk[i]=1}}ok.set(nk)}
+  // なめらかにする（3x3を2回）
+  for(let pass=0;pass<2;pass++){const t=bg.slice();for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){for(let c=0;c<3;c++){let s=0,m=0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=Math.min(bh-1,Math.max(0,y+dy)),xx=Math.min(bw-1,Math.max(0,x+dx));s+=t[(yy*bw+xx)*3+c];m++}
+    bg[(y*bw+x)*3+c]=s/m}}}
+  const o=new Uint8ClampedArray(n*4);const W=246;
+  for(let y=0;y<h;y++){const fy=Math.min(bh-1,Math.max(0,y/B-.5)),y0=Math.floor(fy),y1=Math.min(bh-1,y0+1),dy=fy-y0;
+    for(let x=0;x<w;x++){const fx=Math.min(bw-1,Math.max(0,x/B-.5)),x0=Math.floor(fx),x1=Math.min(bw-1,x0+1),dx=fx-x0,i=(y*w+x)*4;
+      for(let c=0;c<3;c++){const b=(bg[(y0*bw+x0)*3+c]*(1-dx)+bg[(y0*bw+x1)*3+c]*dx)*(1-dy)+(bg[(y1*bw+x0)*3+c]*(1-dx)+bg[(y1*bw+x1)*3+c]*dx)*dy;
+        o[i+c]=d[i+c]*W/Math.max(25,b)}
+      o[i+3]=255}}
+  // 黒をしめ、白を真っ白に
+  const h2=new Uint32Array(256);for(let i=0;i<n;i++)h2[lum(o,i*4)]++;let a2=0,bp=0;for(let v=0;v<256;v++){a2+=h2[v];if(a2>=n*.01){bp=v;break}}
+  bp=Math.min(bp,110)*.8;const wp=236; // 紙の白（246前後）は真っ白にして、紙のざらつきを消す（画像も小さくなる）
+  for(let i=0;i<n*4;i++){if((i&3)===3)continue;o[i]=(o[i]-bp)*255/(wp-bp)}
+  return o;
+}
+return {detect,findQuadLines,findQuad,order,warp,outSize,enhance,homography};
+})();
+
 // 2回の読み取り結果をまとめる。同じ場所の行は確信度の高い方、片方にしかない行は足す
 // 行: {text,h,c(確信度),b:{x0,y0,x1,y1}}
 function mergeLines(a,b){
@@ -629,10 +822,21 @@ function toCanvas(img,max){
   cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);return cv;
 }
 function rot90(src){const cv=document.createElement('canvas');cv.width=src.height;cv.height=src.width;const x=cv.getContext('2d');x.translate(cv.width,0);x.rotate(Math.PI/2);x.drawImage(src,0,0);return cv}
-function thumbOf(src,r){
-  const s=Math.min(1,720/Math.max(r.w,r.h)),cv=document.createElement('canvas');cv.width=Math.round(r.w*s);cv.height=Math.round(r.h*s);
-  cv.getContext('2d').drawImage(src,r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);return cv.toDataURL('image/jpeg',.7);
+function fullQ(cv){return [[0,0],[cv.width,0],[cv.width,cv.height],[0,cv.height]]}
+// 保存する画像: 名刺の四すみをまっすぐに直し、反射・かげりを整え、長い辺720pxのJPEGに
+function cardImg(st){
+  if(!st.data)st.data=st.src.getContext('2d').getImageData(0,0,st.src.width,st.src.height).data;
+  const sz=SCAN.outSize(st.quad,720);let d=SCAN.warp(st.data,st.src.width,st.src.height,st.quad,sz.w,sz.h);
+  if(st.enh!==false)d=SCAN.enhance(d,sz.w,sz.h);
+  const cv=document.createElement('canvas');cv.width=sz.w;cv.height=sz.h;const x=cv.getContext('2d'),id=x.createImageData(sz.w,sz.h);id.data.set(d);x.putImageData(id,0,0);
+  return cv.toDataURL('image/jpeg',.62);
 }
+function setSrc(st,src){st.src=src;st.data=null;st.g=grayOf(src);
+  st.rect=PRE.findCard(st.g,src.width,src.height)||{x:0,y:0,w:src.width,h:src.height};
+  let q=null;try{q=SCAN.detect(st.g,src.width,src.height)}catch(e){console.error(e)}st.quad=q||fullQ(src)}
+function quadRect(q,W,H){const xs=q.map(p=>p[0]),ys=q.map(p=>p[1]),m=Math.round(Math.max(W,H)*.01);
+  const x0=Math.max(0,Math.min(...xs)-m),y0=Math.max(0,Math.min(...ys)-m),x1=Math.min(W,Math.max(...xs)+m),y1=Math.min(H,Math.max(...ys)+m);
+  return {x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)}}
 function grayOf(cv){return PRE.gray(cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height)}
 function grayCanvas(p){
   const cv=document.createElement('canvas');cv.width=p.w;cv.height=p.h;const x=cv.getContext('2d'),d=x.createImageData(p.w,p.h);
@@ -687,7 +891,7 @@ const cleanLine=t=>String(t||'').normalize('NFKC').replace(/\s+/g,' ').replace(/
 // 登録・修正フォームの下に付ける「読み取りの道具」
 function toolsHtml(hasImg){
   return '<div id="ocrbox"></div>'+
-   (hasImg?'<details class="raw" id="cropd"><summary>読み取る範囲を直して読み直す</summary><p class="note">四すみの丸を動かして、名刺だけを囲んでください。</p><canvas id="cropcv" class="cropcv"></canvas><div class="acts"><button type="button" class="btn dark" id="reocr">この範囲で読み直す</button><button type="button" class="btn ghost" id="rot">90度回す</button></div></details>':'')+
+   (hasImg?'<details class="raw" id="cropd"><summary>名刺の切り出しを直して読み直す</summary><p class="note">四すみの丸を名刺の角に合わせてください。保存する画像も、この四すみで切り出します。</p><canvas id="cropcv" class="cropcv"></canvas><div class="acts"><button type="button" class="btn dark" id="reocr">この範囲で読み直す</button><button type="button" class="btn ghost" id="rot">90度回す</button></div><label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="enh" checked style="width:22px;height:22px"> 反射やかげりを自動で整える</label></details>':'')+
    '<details class="raw" id="pasted"><summary>iPhoneの文字認識から貼り付ける（いちばん正確）</summary><p class="note">写真アプリで名刺の写真を開き、右下の文字認識ボタン（四角の中に線のマーク）を押して「すべてをコピー」。ここに貼り付けて下のボタンを押すと、項目に振り分けます。</p><textarea id="pastet" placeholder="ここに貼り付け"></textarea><div class="acts"><button type="button" class="btn dark" id="pasteb">貼り付けた文字から入力する</button></div></details>';
 }
 function setFields(fields,overwrite){const f=$('#f');if(!f)return;for(const [k] of F){const el=f.elements[k];if(el&&fields[k]&&(overwrite||!el.value))el.value=fields[k]}}
@@ -718,30 +922,31 @@ function bindTools(st){
   if(!st)return;
   const cv=$('#cropcv');if(!cv)return;
   const draw=()=>{const s=st.src;cv.width=s.width;cv.height=s.height;const x=cv.getContext('2d');x.drawImage(s,0,0);
-    const r=st.rect;x.fillStyle='rgba(0,0,0,.45)';x.fillRect(0,0,s.width,r.y);x.fillRect(0,r.y+r.h,s.width,s.height-r.y-r.h);x.fillRect(0,r.y,r.x,r.h);x.fillRect(r.x+r.w,r.y,s.width-r.x-r.w,r.h);
-    x.strokeStyle='#ffd400';x.lineWidth=Math.max(3,s.width/250);x.strokeRect(r.x,r.y,r.w,r.h);
-    const R=Math.max(14,s.width/45);x.fillStyle='#ffd400';for(const [px,py] of [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]]){x.beginPath();x.arc(px,py,R,0,7);x.fill()}};
+    const q=st.quad;x.fillStyle='rgba(0,0,0,.45)';x.beginPath();x.rect(0,0,s.width,s.height);x.moveTo(q[0][0],q[0][1]);for(let i=3;i>=1;i--)x.lineTo(q[i][0],q[i][1]);x.closePath();x.fill();
+    x.strokeStyle='#ffd400';x.lineWidth=Math.max(3,s.width/250);x.beginPath();x.moveTo(q[0][0],q[0][1]);for(let i=1;i<4;i++)x.lineTo(q[i][0],q[i][1]);x.closePath();x.stroke();
+    const R=Math.max(14,s.width/45);x.fillStyle='#ffd400';for(const [px,py] of q){x.beginPath();x.arc(px,py,R,0,7);x.fill()}};
   st.draw=draw;draw();
   let drag=null;
   const pos=e=>{const b=cv.getBoundingClientRect();return [(e.clientX-b.left)*cv.width/b.width,(e.clientY-b.top)*cv.height/b.height,cv.width/b.width]};
-  cv.addEventListener('pointerdown',e=>{const [x,y,k]=pos(e),r=st.rect,near=44*k;
-    const cs=[[r.x,r.y,'tl'],[r.x+r.w,r.y,'tr'],[r.x,r.y+r.h,'bl'],[r.x+r.w,r.y+r.h,'br']];
-    let best=null,bd=near;for(const [cx,cy,n] of cs){const d=Math.hypot(cx-x,cy-y);if(d<bd){bd=d;best=n}}
-    if(!best&&x>r.x&&x<r.x+r.w&&y>r.y&&y<r.y+r.h)best='mv';
-    if(best){drag={n:best,x,y,r:{...r}};cv.setPointerCapture(e.pointerId);e.preventDefault()}});
-  cv.addEventListener('pointermove',e=>{if(!drag)return;const [x,y]=pos(e),dx=x-drag.x,dy=y-drag.y,o=drag.r,W=cv.width,H=cv.height,M=40;
-    let x0=o.x,y0=o.y,x1=o.x+o.w,y1=o.y+o.h;
-    if(drag.n==='mv'){x0+=dx;x1+=dx;y0+=dy;y1+=dy;const sx=Math.min(0,W-x1)+Math.max(0,-x0),sy=Math.min(0,H-y1)+Math.max(0,-y0);x0+=sx;x1+=sx;y0+=sy;y1+=sy}
-    else{if(drag.n[1]==='l')x0=Math.min(x1-M,Math.max(0,o.x+dx));else x1=Math.max(x0+M,Math.min(W,o.x+o.w+dx));
-      if(drag.n[0]==='t')y0=Math.min(y1-M,Math.max(0,o.y+dy));else y1=Math.max(y0+M,Math.min(H,o.y+o.h+dy))}
-    st.rect={x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)};draw();e.preventDefault()});
-  const up=()=>{drag=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  const inside=(q,x,y)=>{let c=false;for(let i=0,j=3;i<4;j=i++){const a=q[i],b=q[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c}return c};
+  cv.addEventListener('pointerdown',e=>{const [x,y,k]=pos(e),q=st.quad,near=44*k;
+    let best=null,bd=near;q.forEach((p,i)=>{const d=Math.hypot(p[0]-x,p[1]-y);if(d<bd){bd=d;best=i}});
+    if(best===null&&inside(q,x,y))best='mv';
+    if(best!==null){drag={n:best,x,y,q:q.map(p=>p.slice())};cv.setPointerCapture(e.pointerId);e.preventDefault()}});
+  cv.addEventListener('pointermove',e=>{if(!drag)return;const [x,y]=pos(e),W=cv.width,H=cv.height,o=drag.q;let dx=x-drag.x,dy=y-drag.y;
+    const cl=(v,m)=>Math.max(0,Math.min(m,v));
+    if(drag.n==='mv'){const xs=o.map(p=>p[0]),ys=o.map(p=>p[1]);dx=Math.max(-Math.min(...xs),Math.min(W-Math.max(...xs),dx));dy=Math.max(-Math.min(...ys),Math.min(H-Math.max(...ys),dy));
+      st.quad=o.map(p=>[Math.round(p[0]+dx),Math.round(p[1]+dy)])}
+    else{const q=o.map(p=>p.slice());q[drag.n]=[Math.round(cl(o[drag.n][0]+dx,W)),Math.round(cl(o[drag.n][1]+dy,H))];st.quad=q}
+    draw();e.preventDefault()});
+  const up=()=>{if(drag){drag=null;st.quad=SCAN.order(st.quad);st.rect=quadRect(st.quad,cv.width,cv.height);draw();st.base.img=cardImg(st);const im=$('#sheet img.big');if(im)im.src=st.base.img}};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  const en=$('#enh');if(en)en.onchange=()=>{st.enh=en.checked;st.base.img=cardImg(st);const im=$('#sheet img.big');if(im)im.src=st.base.img};
   $('#reocr').onclick=()=>{$('#cropd').open=false;runOcr(st,true)};
-  $('#rot').onclick=()=>{st.src=rot90(st.src);st.g=grayOf(st.src);st.rect=PRE.findCard(st.g,st.src.width,st.src.height)||{x:0,y:0,w:st.src.width,h:st.src.height};draw();runOcr(st,true)};
+  $('#rot').onclick=()=>{setSrc(st,rot90(st.src));draw();runOcr(st,true)};
 }
 async function runOcr(st,overwrite){
   const box=$('#ocrbox');if(!box)return;const f0=$('#f');
-  st.base.img=thumbOf(st.src,st.rect);const im=$('#sheet img.big');if(im)im.src=st.base.img;
+  st.base.img=cardImg(st);const im=$('#sheet img.big');if(im)im.src=st.base.img;
   box.innerHTML='<div class="prog" id="prog"><span class="spin"></span><span id="progt">読み取りの準備をしています…</span></div>';
   const tick=t=>{const e=$('#progt');if(e)e.textContent=t};
   engProg=(pc,cached)=>tick(cached?'読み取りの準備をしています… '+pc+'%':'読み取りの部品をダウンロード中… '+pc+'%（初回だけ約30MB。次回からは不要です）');
@@ -751,7 +956,7 @@ async function runOcr(st,overwrite){
     if(!$('#f')||$('#f')!==f0)return;
     const pc=parseCard(lines);for(const k in pc)if(typeof pc[k]==='string'&&k!=='memo')pc[k]=KAN.half(pc[k]);pc.address=KAN.conv(pc.address);
     setFields(pc,overwrite);
-    showLines(lines,lines.length?'読み取りました。違うところを直してから「保存する」を押してください。':'文字が見つかりませんでした。名刺が大きく写るように撮り直すか、下の「読み取る範囲を直して読み直す」を使ってください。');
+    showLines(lines,lines.length?'読み取りました。違うところを直してから「保存する」を押してください。':'文字が見つかりませんでした。名刺が大きく写るように撮り直すか、下の「名刺の切り出しを直して読み直す」を使ってください。');
   }catch(e){
     console.error(e);
     if(!$('#ocrbox')||$('#f')!==f0)return;
@@ -762,9 +967,8 @@ async function onFile(file,prog){
   if(!file)return;
   let im;try{im=await loadImg(file)}catch(e){toast('この画像は開けませんでした。JPEGかPNGで試してください');if(qOn){if(queue.length)setTimeout(nextQ,1200);else{qOn=false;qTotal=0}}return}
   const src=toCanvas(im.i,2400);URL.revokeObjectURL(im.u);
-  const g=grayOf(src);
-  const st={src,g,rect:PRE.findCard(g,src.width,src.height)||{x:0,y:0,w:src.width,h:src.height},base:{id:newId(),img:''}};
-  st.base.img=thumbOf(src,st.rect);
+  const st={base:{id:newId(),img:''}};setSrc(st,src);
+  st.base.img=cardImg(st);
   const qb=prog&&qTotal>1?'<div class="qbar" id="qbar"><span>選んだ写真 '+prog+'枚目。保存するか「やめる」で次の写真に進みます。</span><button type="button" class="mini" id="qstop">残りをやめる</button></div>':'';
   open(formHtml(st.base,'名刺を登録',st.base.img,qb+toolsHtml(true)));
   bindForm(st.base);bindTools(st);
